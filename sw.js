@@ -1,6 +1,6 @@
 "use strict";
 /* Garde l'app et le moteur sur le téléphone pour jouer sans Internet. */
-const V = "alice-1", FICHIERS = ["./", "index.html", "style.css", "sync.js", "app.js", "icone.png", "manifest.webmanifest", "moteur/jszip.min.js", "moteur/browserfs.min.js", "moteur/boxedwine-shell.js", "moteur/boxedwine.js", "moteur/boxedwine.wasm", "moteur/boxedwine.zip"];
+const V = "alice-1", FICHIERS = ["./", "index.html", "style.css", "sync.js", "retouches.js", "app.js", "icone.png", "manifest.webmanifest", "moteur/jszip.min.js", "moteur/browserfs.min.js", "moteur/boxedwine-shell.js", "moteur/boxedwine.js", "moteur/boxedwine.wasm", "moteur/boxedwine.zip"];
 self.addEventListener("install", e => e.waitUntil(caches.open(V).then(c => c.addAll(FICHIERS)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {

@@ -16,41 +16,43 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="scene"><div id="vue"><canvas id="canvas" width="640" height="480" oncontextmenu="return false"></canvas></div><div id="doigts"></div></div>
-<div id="outils" hidden>
+<canvas id="fond" width="64" height="48" hidden></canvas>
+<div id="vue"><canvas id="canvas" width="640" height="480" oncontextmenu="return false"></canvas></div>
+<div id="doigts"></div>
+<div id="temoin" role="status"></div>
+<button id="bMenu" aria-label="Options" hidden>☰</button>
+<div id="menu" hidden>
   <button id="bTerminer" class="principal">Terminer</button>
   <button id="bVue">Zoom</button>
   <button id="bAide">Aide</button>
 </div>
 <div id="bulle" role="status" hidden></div>
 
-<main id="accueil">
-  <div class="carte">
-    <img src="icone.png" alt="" width="84" height="84">
-    <h1>Alice</h1>
-    <p id="etat">Un instant…</p>
-    <progress id="barre" max="100" value="0" hidden></progress>
-    <button id="bJouer" class="principal gros" hidden>Jouer</button>
-    <div id="choix" hidden></div>
-    <form id="cle" hidden>
-      <label for="champCle">Clé de synchronisation</label>
-      <input id="champCle" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
-      <button class="principal">Enregistrer</button>
-      <p class="petit">La clé reste sur cet appareil. Elle donne accès seulement aux sauvegardes.</p>
-    </form>
-    <p class="petit"><button id="bReglages" class="lien" hidden>Changer la clé</button></p>
+<main id="accueil"><div class="carte">
+  <img src="icone.png" alt="" width="64" height="64">
+  <p id="etat">Un instant…</p>
+  <progress id="barre" max="100" value="0" hidden></progress>
+  <div id="jeux" hidden>
+    <section><h2>Alice 1</h2><p id="etat-alice1"></p><button id="jouer-alice1" data-jeu="alice1" class="principal gros" hidden>Jouer</button><div class="choix" id="choix-alice1"></div></section>
+    <section><h2>Alice 2</h2><p id="etat-alice2">Bientôt.</p><button id="jouer-alice2" data-jeu="alice2" class="principal gros" hidden>Jouer</button><div class="choix" id="choix-alice2"></div></section>
   </div>
-</main>
+  <form id="cle" hidden>
+    <label for="champCle">Clé de synchronisation</label>
+    <input id="champCle" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
+    <button class="principal">Enregistrer</button>
+    <p class="petit">La clé reste sur cet appareil. Elle donne accès seulement aux sauvegardes.</p>
+  </form>
+  <button id="bReglages" class="lien" hidden>Changer la clé</button>
+</div></main>
 
 <div id="aide" class="voile" hidden><div class="carte">
   <h2>Les doigts</h2>
   <ul>
-    <li><b>Toucher :</b> cliquer</li>
+    <li><b>Un doigt :</b> cliquer</li>
     <li><b>Deux doigts qui glissent :</b> déplacer le jardin</li>
     <li><b>Pincer :</b> zoomer</li>
-    <li><b>Terminer :</b> enregistrer et envoyer la partie à l'ordi</li>
   </ul>
-  <p>Touche toujours <b>Terminer</b> avant de fermer. Sinon, ce que tu viens de jouer est perdu.</p>
+  <p>Ta partie s'enregistre toute seule aux 20 secondes. Pour passer à l'ordi tout de suite, touche ☰ puis <b>Terminer</b>.</p>
   <button class="principal" data-ferme="aide">Compris</button>
 </div></div>
 
@@ -59,6 +61,7 @@
   <p id="finTexte"></p>
   <button id="bRejouer" class="principal gros">Rejouer</button>
 </div></div>
+<script src="retouches.js"></script>
 <script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
