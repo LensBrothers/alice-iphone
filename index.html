@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<title>Alice</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Alice">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1f3d1c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone.png">
+<link rel="icon" href="icone.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="scene"><div id="vue"><canvas id="canvas" width="640" height="480" oncontextmenu="return false"></canvas></div><div id="doigts"></div></div>
+<div id="outils" hidden>
+  <button id="bTerminer" class="principal">Terminer</button>
+  <button id="bVue">Zoom</button>
+  <button id="bAide">Aide</button>
+</div>
+<div id="bulle" role="status" hidden></div>
+
+<main id="accueil">
+  <div class="carte">
+    <img src="icone.png" alt="" width="84" height="84">
+    <h1>Alice</h1>
+    <p id="etat">Un instant…</p>
+    <progress id="barre" max="100" value="0" hidden></progress>
+    <button id="bJouer" class="principal gros" hidden>Jouer</button>
+    <div id="choix" hidden></div>
+    <form id="cle" hidden>
+      <label for="champCle">Clé de synchronisation</label>
+      <input id="champCle" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
+      <button class="principal">Enregistrer</button>
+      <p class="petit">La clé reste sur cet appareil. Elle donne accès seulement aux sauvegardes.</p>
+    </form>
+    <p class="petit"><button id="bReglages" class="lien" hidden>Changer la clé</button></p>
+  </div>
+</main>
+
+<div id="aide" class="voile" hidden><div class="carte">
+  <h2>Les doigts</h2>
+  <ul>
+    <li><b>Toucher :</b> cliquer</li>
+    <li><b>Deux doigts qui glissent :</b> déplacer le jardin</li>
+    <li><b>Pincer :</b> zoomer</li>
+    <li><b>Terminer :</b> enregistrer et envoyer la partie à l'ordi</li>
+  </ul>
+  <p>Touche toujours <b>Terminer</b> avant de fermer. Sinon, ce que tu viens de jouer est perdu.</p>
+  <button class="principal" data-ferme="aide">Compris</button>
+</div></div>
+
+<div id="fin" class="voile" hidden><div class="carte">
+  <h2 id="finTitre">Partie enregistrée</h2>
+  <p id="finTexte"></p>
+  <button id="bRejouer" class="principal gros">Rejouer</button>
+</div></div>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
