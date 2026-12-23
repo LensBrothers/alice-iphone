@@ -4,6 +4,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--vert);color:var(
 [hidden]{display:none!important}
 #vue{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
 #canvas{display:block;outline:0}
+#gpu{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #fond{position:absolute;inset:-6%;width:112%;height:112%;filter:blur(18px) brightness(.75)}
 #doigts{position:absolute;inset:0;touch-action:none}
 button{font:inherit;font-weight:600;color:var(--creme);background:var(--vert2);border:0;border-radius:12px;padding:12px 14px;min-height:46px}
@@ -28,3 +29,4 @@ progress{width:100%;height:12px;accent-color:var(--feuille)}
 @media (orientation:portrait){#jeux{grid-template-columns:1fr}}
 #bulle{position:absolute;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--brun);padding:10px 16px;border-radius:12px;max-width:90%}
 @media (orientation:landscape) and (max-height:480px){.carte{padding:12px 22px}.carte img{width:52px;height:52px}.carte h1{font-size:24px}}
+#bords{position:absolute;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}

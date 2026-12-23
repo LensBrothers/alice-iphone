@@ -17,8 +17,8 @@
 </head>
 <body>
 <canvas id="fond" width="64" height="48" hidden></canvas>
-<div id="vue"><canvas id="canvas" width="640" height="480" oncontextmenu="return false"></canvas></div>
-<div id="doigts"></div>
+<div id="vue"><canvas id="canvas" width="640" height="480" oncontextmenu="return false"></canvas><canvas id="gpu" width="640" height="480" hidden></canvas></div>
+<div id="bords"></div><div id="doigts"></div>
 <div id="temoin" role="status"></div>
 <button id="bMenu" aria-label="Options" hidden>☰</button>
 <div id="menu" hidden>
@@ -52,7 +52,7 @@
     <li><b>Deux doigts qui glissent :</b> déplacer le jardin</li>
     <li><b>Pincer :</b> zoomer</li>
   </ul>
-  <p>Ta partie s'enregistre toute seule aux 20 secondes. Pour passer à l'ordi tout de suite, touche ☰ puis <b>Terminer</b>.</p>
+  <p>Ta partie s'enregistre toute seule aux 10 secondes. Pour passer à l'ordi tout de suite, touche ☰ puis <b>Terminer</b>.</p>
   <button class="principal" data-ferme="aide">Compris</button>
 </div></div>
 
@@ -63,6 +63,7 @@
 </div></div>
 <script src="retouches.js"></script>
 <script src="sync.js"></script>
+<script src="gpu.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

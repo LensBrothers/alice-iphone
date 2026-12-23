@@ -3,9 +3,12 @@
 const $ = id => document.getElementById(id), attendre = ms => new Promise(r => setTimeout(r, ms));
 /* ---------- les deux jeux ---------- */
 const JEUX = {
-  alice1: { nom: "Alice Greenfingers", exe: "AliceGreenfingers.exe", LJ: 1040, HJ: 480, carte: [1280, 960], jardin: 2,
+  alice1: { nom: "Alice Greenfingers", exe: "AliceGreenfingers.exe", LJ: 1040, HJ: 480, carte: [1280, 960], jardin: 2, gpu: "alice.dll", rentre: true,
     fichiers: ["resume.bin", "settings.bin"], temoin: "resume.bin", taille: 1017040 },
+  alice2: { nom: "Alice Greenfingers 2", exe: "AliceGreenfingers2.exe", LJ: 640, HJ: 480, carte: [1280, 960], jardin: 0, gpu: "d3d8.dll",
+    fichiers: ["settings.bin", "resume.000", "resume.001", "resume.002", "resume.003", "resume.004", "resume.005", "resume.006"], temoin: "settings.bin" },
 };
+if (location.hostname !== "127.0.0.1") delete JEUX.alice2;   // pas encore prêt
 let J = null, cle = "", zip = null, enJeu = false, fini = false, LJ = 1040, HJ = 480;
 
 /* partie.bin : une ligne JSON [[nom, taille], …], puis le contenu des fichiers à la suite */
@@ -68,6 +71,7 @@ async function retoucher(b, r) {
 async function fabriquerZip() {
   const z = new JSZip(zip), p = await Sync.lire(cle + ".partie"), r = RETOUCHES[cle];
   if (r) z.file(J.exe, await retoucher(z.file(J.exe).asUint8Array().slice(), r));
+  if (J.gpu) z.file(J.gpu, await (await fetch("moteur/" + J.gpu)).arrayBuffer());
   if (p) for (const [n, b] of depaqueter(p, J)) z.file(n, b);
   return z.generate({ type: "uint8array", compression: "STORE" });
 }
@@ -87,6 +91,7 @@ function servirJeu(octets) {
 }
 const gc = HTMLCanvasElement.prototype.getContext;   // image lisible, pour le fond flou
 HTMLCanvasElement.prototype.getContext = function (t, a) { return gc.call(this, t, /webgl/.test(t) ? Object.assign({}, a, { preserveDrawingBuffer: true }) : a); };
+try { navigator.audioSession.type = "playback"; } catch (e) {}   // joue même quand l'iPhone est en mode silencieux
 const sons = [];                                     // sur iPhone, le son se réveille avec un toucher
 for (const n of ["AudioContext", "webkitAudioContext"]) if (window[n]) { const C = window[n]; window[n] = class extends C { constructor(...a) { super(...a); sons.push(this); } }; }
 const reveil = () => sons.forEach(s => s.state !== "running" && s.state !== "closed" && s.resume().catch(() => {}));
@@ -106,18 +111,19 @@ async function jouer(id) {
     s.textContent = lanceur + `\n;Config.isRunningInline=true;Config.urlParams="root=boxedwine&app=partie.zip&p=${J.exe}&auto=true&sound=true&bpp=${J.bpp || 32}";
       Module.canvas=document.getElementById("canvas");Module.print=Module.printErr=()=>{};Module.setStatus=()=>{};Module.locateFile=f=>"moteur/"+f;`;
     for (const n of ["vue", "canvas"]) $(n).style.cssText += `width:${LJ}px;height:${HJ}px;`;
-    petit.width = LJ; petit.height = HJ; document.body.append(s); await script("moteur/boxedwine.js");
+    petit.width = LJ; petit.height = HJ; if (J.gpu) { toile = $("gpu"); toile.hidden = false; Gpu.demarrer(toile); } else toile = $("canvas"); document.body.append(s); await script("moteur/boxedwine.js");
     await premiereImage();
     clearInterval(minuterie); $("accueil").hidden = true; $("bMenu").hidden = false; enJeu = true; disposer(); placer();
     if (!localStorage.getItem("alice.aide")) { $("aide").hidden = false; localStorage.setItem("alice.aide", "1"); }
     surveiller(); suivre();
   } catch (e) { clearInterval(minuterie); $("barre").hidden = true; etat("Le jeu n'a pas démarré : " + e.message); $("accueil").querySelector(".carte").append(bouton("Réessayer", () => location.reload())); }
 }
+let toile = null;
 const petit = document.createElement("canvas"), pctx = gc.call(petit, "2d", { willReadFrequently: true });
 async function premiereImage() {
   for (let i = 0; i < 600; i++) {
-    await attendre(300); if ($("canvas").width !== LJ) continue;
-    pctx.drawImage($("canvas"), 0, 0); const d = pctx.getImageData(100, 60, 400, 300).data; let s = 0; for (let k = 0; k < d.length; k += 1604) s += d[k] + d[k + 1] + d[k + 2] > 60; if (s > 20) return;
+    await attendre(300); if (toile.width !== LJ || (J.gpu && !Gpu.images)) continue;
+    pctx.drawImage(toile, 0, 0); const d = pctx.getImageData(100, 60, 400, 300).data; let s = 0; for (let k = 0; k < d.length; k += 1604) s += d[k] + d[k + 1] + d[k + 2] > 60; if (s > 20) return;
   }
   throw new Error("ça prend trop de temps");
 }
@@ -135,6 +141,12 @@ const lireB = o => mem().getInt32(B + o, true);
 const ecranJeu = () => B && boite() ? lireB(16) : -1;
 const camera = () => [mem().getFloat32(B + 36, true), mem().getFloat32(B + 40, true)];
 function bouger(x, y) { const m = mem(); m.setFloat32(B + 28, x, true); m.setFloat32(B + 32, y, true); m.setInt32(B + 24, 1, true); }
+/* Coins ronds et pilule noire de l'iPhone : les boutons du jeu sont rentrés vers l'intérieur, le jardin reste plein écran. */
+function rentrer() {
+  const s = getComputedStyle($("bords")), g = parseFloat(s.paddingLeft) || 0, d = parseFloat(s.paddingRight) || 0, m = mem(), e = base || 1;
+  const bords = Math.max(g, d) > 20 || parseFloat(s.paddingTop) > 20, couche = W > H, pilule = couche && (window.orientation ?? (screen.orientation || {}).angle) === 90;
+  m.setInt32(B + 64, !bords ? 0 : Math.round((pilule ? 53 : couche ? 19 : 0) / e), true); m.setInt32(B + 68, !bords ? 0 : -Math.round((couche ? 19 : 26) / e), true); m.setInt32(B + 72, 0, true);
+}
 async function sauverMaintenant() {
   if (!boite()) return false; const n = lireB(48); mem().setInt32(B + 44, 1, true);
   for (let i = 0; i < 40; i++) { await attendre(100); if (lireB(48) !== n) return true; } return false;
@@ -167,7 +179,11 @@ function envoyer() {
   return envoi = Sync.pousser(cle).then(r => { if (r === "attente") aEnvoyer = true; if (r === "envoye" && enJeu) temoin("Envoyé à l'ordi"); return r; }).finally(() => { envoi = null; });
 }
 /* quand elle change d'app ou verrouille : on tente un dernier envoi */
-document.addEventListener("visibilitychange", () => { if (document.hidden && enJeu) envoyer(); });
+async function fermeture() {
+  if (!enJeu || !document.hidden) return; envoyer();
+  try { if (await sauverMaintenant()) { const p = lirePartie(); if (p) { await Sync.enregistrer(cle, p); aEnvoyer = true; if (envoi) await envoi; await envoyer(); } } } catch (e) {}
+}
+document.addEventListener("visibilitychange", fermeture);
 async function terminee() {
   enJeu = false; fini = true; for (const i of ["bMenu", "menu", "bulle"]) $(i).hidden = true; $("fin").hidden = false; $("finTexte").textContent = "Je l'envoie à l'ordi…";
   if (envoi) await envoi; const r = await envoyer();
@@ -205,9 +221,9 @@ function placer() {
 }
 function suivre() {
   let n = 0; const f = fini ? 0 : setInterval(() => {
-    if (fini) return clearInterval(f); boite(); const g = ecranJeu() === J.jardin;
+    if (fini) return clearInterval(f); if (boite() && J.rentre) rentrer(); const g = ecranJeu() === J.jardin;
     if (g !== large) { large = g; if (g) { vx = 0; vy = H - HJ * base * ech; } disposer(); if (g) vy = H - HJ * base * ech, placer(); }
-    if (!large && n++ % 5 === 0) { const c = $("fond"); gc.call(c, "2d").drawImage($("canvas"), 0, 0, 640, HJ, 0, 0, c.width, c.height); }
+    if (!large && n++ % 5 === 0) { const c = $("fond"); gc.call(c, "2d").drawImage(toile, 0, 0, 640, HJ, 0, 0, c.width, c.height); }
   }, 100);
 }
 addEventListener("resize", () => setTimeout(disposer, 60)); addEventListener("orientationchange", () => setTimeout(disposer, 300));
@@ -275,6 +291,6 @@ document.querySelectorAll("[data-jeu]").forEach(b => b.onclick = () => jouer(b.d
 document.addEventListener("gesturestart", e => e.preventDefault()); document.addEventListener("dblclick", e => e.preventDefault());
 if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-if (location.hostname === "127.0.0.1") window.essai = { ecranJeu, camera, sauverMaintenant, signature, envoyer, get vue() { return { W, H, ech, base, vx, vy, large }; }, JEUX };
+if (location.hostname === "127.0.0.1") window.essai = { boite: o => lireB(o), ecranJeu, camera, sauverMaintenant, signature, envoyer, get vue() { return { W, H, ech, base, vx, vy, large }; }, JEUX };
 ouvrir();
 })();
