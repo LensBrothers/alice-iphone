@@ -6,7 +6,7 @@ const Gpu = (() => {
   const M = [0x43494c41, 0x3344335f, 0x4e415f38, 0x7e21554e], PAGES = 768, UTILE = 4064, N = PAGES * UTILE;
   let ecrans = 0, pages = null, R = 0, g = null, L = 640, H = 480, prog, tampon, tex = new Map(), blanc, images = 0, inconnus = new Set(), toile = null, u = {}, sale = true;
   /* vue du jardin : agrandissement z, décalage (ox, oy) en points du jeu, caméra voulue (ou null) */
-  let z = 1, ox = 0, oy = 0, voulue = null, dpr = 1, cote = 0;      // cote : les fenêtres du jeu, prévues pour 640 de large, sont recentrées
+  let carte = null, z = 1, ox = 0, oy = 0, voulue = null, dpr = 1, cote = 0, fe = 1, fex = 0, fey = 0, tout = false;      // cote : les fenêtres du jeu, prévues pour 640 de large, sont recentrées
   let scene = [], som = new Float32Array(1 << 18), ns = 0, boutons = [], fixes = [];                              // en construction
   let vue = { items: [], cam: [0, 0], boutons: [], fixes: [] };                                                  // dernière image complète
   function chercher() {
@@ -69,16 +69,17 @@ const Gpu = (() => {
   let charge = false, mel = null; const MEL = () => [0, g.ZERO, g.ONE, g.SRC_COLOR, g.ONE_MINUS_SRC_COLOR, g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.DST_ALPHA, g.ONE_MINUS_DST_ALPHA, g.DST_COLOR, g.ONE_MINUS_DST_COLOR, g.SRC_ALPHA_SATURATE];
   let av = "";
   function dessiner() {
-    const dx = voulue ? Math.floor(vue.cam[0]) - voulue[0] : 0, dy = voulue ? Math.floor(vue.cam[1]) - voulue[1] : 0, cle = [z, ox, oy, dx, dy].join();
+    const dx = voulue ? Math.floor(vue.cam[0]) - voulue[0] : 0, dy = voulue ? Math.floor(vue.cam[1]) - voulue[1] : 0, cle = [z, ox, oy, dx, dy, fe, fex, fey, tout, cote].join();
     if (!sale && cle === av) return; av = cle; sale = false; const q = toile.width / L;
     if (!charge) { g.bufferData(g.ARRAY_BUFFER, vue.som || som, g.DYNAMIC_DRAW); charge = true; }
     g.disable(g.SCISSOR_TEST); g.viewport(0, 0, toile.width, toile.height); g.uniform2f(u.d, L, H); g.clearColor(.21, .36, .13, 1); g.clear(g.COLOR_BUFFER_BIT); g.enableVertexAttribArray(0);
+    const hors = !tout && (ox > .5 || oy > .5 || ox < L * (1 - z) - .5 || oy < H * (1 - z) - .5);      // au-delà du terrain : vert uni
     let fx = null, fc = 0; const monde = [dx * z + ox, dy * z + oy, z]; let prem = true;
     for (const i of vue.items) {
       if (i.n === 0) continue;
-      if (i.c === 5) { g.clearColor((i.k >> 16 & 255) / 255, (i.k >> 8 & 255) / 255, (i.k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); continue; }
-      if (i.c === 9) { g.enable(g.SCISSOR_TEST); g.scissor((i.x + cote) * q, (H - i.y - i.h) * q, Math.max(0, i.w * q), Math.max(0, i.h * q)); g.clearColor((i.k >> 16 & 255) / 255, (i.k >> 8 & 255) / 255, (i.k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); g.disable(g.SCISSOR_TEST); continue; }
-      if (fx !== i.fixe || i.c !== fc) { fx = i.fixe; fc = i.c; const w = fx === 1 ? [cote, 0, 1] : fx ? [0, 0, 1] : monde, m = fc === 4 ? .5 * w[2] : 0; g.uniform4f(u.w, w[0] + m, w[1] + m, w[2], q); }   // Direct3D 8 décale d'un demi-point
+      if (i.c === 5) { if (hors) continue; g.clearColor((i.k >> 16 & 255) / 255, (i.k >> 8 & 255) / 255, (i.k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); continue; }
+      if (i.c === 9) { g.enable(g.SCISSOR_TEST); g.scissor(((i.x + cote) * fe + fex) * q, (H - (i.y + i.h) * fe - fey) * q, Math.max(0, i.w * fe * q), Math.max(0, i.h * fe * q)); g.clearColor((i.k >> 16 & 255) / 255, (i.k >> 8 & 255) / 255, (i.k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); g.disable(g.SCISSOR_TEST); continue; }
+      if (fx !== i.fixe || i.c !== fc) { fx = i.fixe; fc = i.c; const w = tout || fx === 1 ? [cote * fe + fex, fey, fe] : fx ? [0, 0, 1] : monde, m = fc === 4 ? .5 * w[2] : 0; g.uniform4f(u.w, w[0] + m, w[1] + m, w[2], q); }   // Direct3D 8 décale d'un demi-point
       if (i.c === 8) {
         g.bindTexture(g.TEXTURE_2D, i.t.t); g.uniform1i(u.m, i.m ? 2 : 7); if (i.m) { g.enable(g.BLEND); g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA); } else g.disable(g.BLEND);
         g.vertexAttribPointer(0, 2, g.FLOAT, false, 16, i.o * 4); g.disableVertexAttribArray(1); g.vertexAttrib4f(1, 1, 1, 1, 1); g.enableVertexAttribArray(2); g.vertexAttribPointer(2, 2, g.FLOAT, false, 16, i.o * 4 + 8); g.drawArrays(g.TRIANGLES, 0, i.n); continue;
@@ -127,8 +128,12 @@ const Gpu = (() => {
   }
   const dans = (l, x, y, m) => { for (let i = 0; i < l.length; i += 4) if (x >= l[i] - m && y >= l[i + 1] - m && x < l[i + 2] + m && y < l[i + 3] + m) return true; return false; };
   return {
-    demarrer, vider, resolution, surBouton: (x, y, m = 5) => dans(vue.boutons, x, y, m), versFixe: (x, y) => dans(vue.boutons, x, y, 2) ? [x, y] : dans(vue.fixes, x - cote, y, 2) ? [x - cote, y] : null, centrer(v) { if (v !== cote) { cote = v; sale = true; } },
-    monde(a, b, c) { z = a; ox = b; oy = c; }, camera(c) { voulue = c; }, set avant(f) { avant = f; }, set rendu(f) { rendu = f; },
+    demarrer, vider, resolution, surBouton: (x, y, m = 5) => dans(vue.boutons, x, y, m), versFixe(x, y) { if (dans(vue.boutons, x, y, 2)) return [x, y]; const a = (x - fex) / fe - cote, b = (y - fey) / fe; return dans(vue.fixes, a, b, 2) ? [a, b] : null; },
+    fenetre(f, x, y, t) { fe = f; fex = x; fey = y; tout = t; },
+    /* contour de la fenêtre du jeu ouverte par-dessus le jardin (marché, bilan...), ou null */
+    get ouverte() { const l = vue.fixes; let x = 1e9, y = 1e9, X = -1e9, Y = -1e9; for (let i = 0; i < l.length; i += 4) { if (l[i + 3] < 34) continue; x = Math.min(x, l[i]); y = Math.min(y, l[i + 1]); X = Math.max(X, l[i + 2]); Y = Math.max(Y, l[i + 3]); } return X - x >= 180 && Y - y >= 130 ? [x, y, X, Y] : null; },
+    centrer(v) { if (v !== cote) { cote = v; sale = true; } },
+    monde(a, b, c, d) { z = a; ox = b; oy = c; carte = d; }, camera(c) { voulue = c; }, set avant(f) { avant = f; }, set rendu(f) { rendu = f; },
     get camVue() { return vue.cam; }, get images() { return images; }, liste: () => vue.items.map(i => [i.c, i.fixe, i.n, i.v && i.v[8].toString(16)]), get infos() { return { pages: !!pages, R, images, tex: tex.size, inconnus: [...inconnus], err: g && g.getError(), items: vue.items.length }; },
   };
 })();
