@@ -112,7 +112,7 @@ static void coller(void) {      /* sans cadre, en haut a gauche : un point de l'
 }
 static void chaqueImage(void);
 static M(HRESULT) d_present(T, void *a, void *b, void *c, void *d) {
-    static u32 image; CMD(PRESENT, ++image); P[0].w = W; chaqueImage(); if (image % 64 == 5) coller();
+    static u32 image; CMD(PRESENT, ++image, BO[9], BO[10]); P[0].w = W; chaqueImage(); if (image % 64 == 5) coller();
     { static u32 vu; int i = 0; while (P[2].w == vu && i++ < 25) Sleep(1); vu = P[2].w; }        /* une image du jeu par image de l'ecran : ni trop vite, ni temps mort */
     return 0;
 }

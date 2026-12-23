@@ -112,7 +112,7 @@ async function jouer(id) {
       Module.canvas=document.getElementById("canvas");Module.print=Module.printErr=()=>{};Module.setStatus=()=>{};Module.locateFile=f=>"moteur/"+f;Module.relance=window.relance;`;
     { const c = new MessageChannel(), q = []; c.port1.onmessage = () => { const f = q.shift(); f(); if (J.gpu) Gpu.vider(); }; window.relance = f => { q.push(f); c.port2.postMessage(0); }; }   // sans les 4 ms perdues de setTimeout
     for (const n of ["vue", "canvas"]) $(n).style.cssText += `width:${LJ}px;height:${HJ}px;`;
-    petit.width = LJ; petit.height = HJ; if (J.gpu) { toile = $("gpu"); toile.hidden = false; Gpu.demarrer(toile); } else toile = $("canvas"); document.body.append(s); await script("moteur/boxedwine.js");
+    petit.width = LJ; petit.height = HJ; if (J.gpu) { toile = $("gpu"); toile.hidden = false; Gpu.demarrer(toile); Gpu.avant = defiler; } else toile = $("canvas"); document.body.append(s); await script("moteur/boxedwine.js");
     await premiereImage();
     clearInterval(minuterie); $("accueil").hidden = true; $("bMenu").hidden = false; enJeu = true; disposer(); placer();
     if (!localStorage.getItem("alice.aide")) { $("aide").hidden = false; localStorage.setItem("alice.aide", "1"); }
@@ -123,8 +123,8 @@ let toile = null;
 const petit = document.createElement("canvas"), pctx = gc.call(petit, "2d", { willReadFrequently: true });
 async function premiereImage() {
   for (let i = 0; i < 600; i++) {
-    await attendre(300); if (toile.width !== LJ || (J.gpu && !Gpu.images)) continue;
-    pctx.drawImage(toile, 0, 0); const d = pctx.getImageData(100, 60, 400, 300).data; let s = 0; for (let k = 0; k < d.length; k += 1604) s += d[k] + d[k + 1] + d[k + 2] > 60; if (s > 20) return;
+    await attendre(300); if (!Gpu.images) continue;
+    pctx.drawImage(toile, 0, 0, LJ, HJ); const d = pctx.getImageData(100, 60, 400, 300).data; let s = 0; for (let k = 0; k < d.length; k += 1604) s += d[k] + d[k + 1] + d[k + 2] > 60; if (s > 20) return;
   }
   throw new Error("ça prend trop de temps");
 }
@@ -146,8 +146,11 @@ function bouger(x, y) { const m = mem(); m.setFloat32(B + 28, x, true); m.setFlo
 function rentrer() {
   const s = getComputedStyle($("bords")), g = parseFloat(s.paddingLeft) || 0, d = parseFloat(s.paddingRight) || 0, m = mem(), e = base || 1;
   const bords = Math.max(g, d) > 20 || parseFloat(s.paddingTop) > 20, couche = W > H, pilule = couche && (window.orientation ?? (screen.orientation || {}).angle) === 90;
-  m.setInt32(B + 64, !bords ? 0 : Math.round((pilule ? 53 : couche ? 19 : 0) / e), true); m.setInt32(B + 68, !bords ? 0 : -Math.round((couche ? 19 : 26) / e), true); m.setInt32(B + 72, 0, true);
+  m.setInt32(B + 64, !bords ? 0 : Math.round((pilule ? 53 : couche ? 19 : 0) / e), true); m.setInt32(B + 68, !bords ? 0 : -Math.round((couche ? 19 : 26) / e), true); m.setInt32(B + 72, 0, true); zones(actives);
 }
+/* Quand le jardin est zoomé, un point du jardin peut tomber « sous » un bouton du jeu : on éloigne alors les zones de clic des boutons. */
+let actives = true;
+function zones(a) { actives = a; if (!boite() || !J.rentre) return; const m = mem(); m.setInt32(B + 104, a ? m.getInt32(B + 64, true) : -5000, true); m.setInt32(B + 108, a ? m.getInt32(B + 72, true) : -5000, true); }
 async function sauverMaintenant() {
   if (!boite()) return false; const n = lireB(48); mem().setInt32(B + 44, 1, true);
   for (let i = 0; i < 40; i++) { await attendre(100); if (lireB(48) !== n) return true; } return false;
@@ -214,66 +217,71 @@ function souris(type, x, y) {
 const retrait = (x, y) => [Math.min(LJ - 28, Math.max(28, x)), Math.min(HJ - 28, Math.max(28, y))];   // le jeu défile si la souris reste au bord
 
 /* ---------- vue ---------- */
-let W = 0, H = 0, ech = +localStorage.getItem("alice.zoom") || 1, base = 1, vx = 0, vy = 0, large = false;
+let W = 0, H = 0, z = Math.min(3, Math.max(1, +localStorage.getItem("alice.zoom") || 1)), ox = 0, oy = 0, base = 1, vx = 0, vy = 0, large = false;
 function disposer() {
   W = innerWidth; H = innerHeight;
   /* jardin : remplit l'écran. menus du jeu : dessinés sur 640 de large, donc centrés sur un fond flou. */
   base = large ? (W > H ? Math.max(W / LJ, H / HJ) : Math.min(H / HJ, W / 420)) : Math.min(W / 640, H / 480);
-  $("fond").hidden = large; placer();
+  const w = (large ? LJ : 640) * base, h = HJ * base; $("fond").hidden = large; vx = large && w > W ? 0 : (W - w) / 2; vy = h <= H ? (H - h) / 2 : H - h;
+  const v = $("vue").style; v.transform = `translate(${vx}px,${vy}px) scale(${base})`; v.clipPath = large ? "none" : `inset(0 ${LJ - 640}px 0 0)`; if (J && J.gpu) Gpu.resolution(base * devicePixelRatio); placer();
 }
-function placer() {
-  const e = base * (large ? ech : 1), w = (large ? LJ : 640) * e, h = HJ * e;
-  vx = w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, vx)); vy = h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, vy));
-  const v = $("vue").style; v.transform = `translate(${vx}px,${vy}px) scale(${e})`; v.clipPath = large ? "none" : `inset(0 ${LJ - 640}px 0 0)`;
-}
+/* le zoom ne touche que le jardin, dessiné par la puce graphique à la vraie résolution */
+function placer() { ox = Math.min(0, Math.max(LJ * (1 - z), ox)); oy = Math.min(0, Math.max(HJ * (1 - z), oy)); if (large) Gpu.monde(z, ox, oy); else Gpu.monde(1, 0, 0); }
 function suivre() {
   let n = 0; const f = fini ? 0 : setInterval(() => {
     if (fini) return clearInterval(f); if (boite() && J.rentre) rentrer(); const g = ecranJeu() === J.jardin;
-    if (g !== large) { large = g; if (g) { vx = 0; vy = H - HJ * base * ech; } disposer(); if (g) vy = H - HJ * base * ech, placer(); }
-    if (!large && n++ % 5 === 0) { const c = $("fond"); gc.call(c, "2d").drawImage(toile, 0, 0, 640, HJ, 0, 0, c.width, c.height); }
+    if (g !== large) { large = g; if (g) { ox = LJ * (1 - z) / 2; oy = HJ * (1 - z) / 2; } arreter(); disposer(); }
+    if (!large && n++ % 5 === 0) { const c = $("fond"); gc.call(c, "2d").drawImage(toile, 0, 0, toile.width * 640 / LJ, toile.height, 0, 0, c.width, c.height); }
   }, 100);
 }
 addEventListener("resize", () => setTimeout(disposer, 60)); addEventListener("orientationchange", () => setTimeout(disposer, 300));
-const fixerZoom = () => localStorage.setItem("alice.zoom", ech.toFixed(2));
+const fixerZoom = () => localStorage.setItem("alice.zoom", z.toFixed(2));
 
 /* ---------- doigts ----------
    un doigt qui glisse : on déplace le jardin (avec élan) ; petit toucher : clic
    objet dans les mains, ou glissé depuis la boutique : il suit le doigt et se dépose quand on lâche, comme un dossier
    deux doigts : zoom (et déplacement) ; dans les menus du jeu, le doigt est la souris */
 const D = $("doigts"), SEUIL = 11, attrape = 46; let un = null, deux = null, elan = 0, cam = null;
-const versJeu = (x, y) => { const e = base * (large ? ech : 1); return [Math.max(0, Math.min((large ? LJ : 640) - 1, (x - vx) / e)), Math.max(0, Math.min(HJ - 1, (y - vy) / e))]; };
+const versToile = (x, y) => [Math.max(0, Math.min((large ? LJ : 640) - 1, (x - vx) / base)), Math.max(0, Math.min(HJ - 1, (y - vy) / base))];
+const versJardin = (x, y) => { const [a, b] = versToile(x, y); return [(a - ox) / z, (b - oy) / z]; };
+const versJeu = (x, y) => { const [a, b] = versToile(x, y); return large && !Gpu.surFixe(a, b) ? [(a - ox) / z, (b - oy) / z] : [a, b]; };
 const pos = t => versJeu(t.clientX, t.clientY);
 const paire = l => ({ x: (l[0].clientX + l[1].clientX) / 2, y: (l[0].clientY + l[1].clientY) / 2, d: Math.hypot(l[0].clientX - l[1].clientX, l[0].clientY - l[1].clientY) });
 const borne = (v, m) => Math.max(0, Math.min(m, v));
 const tient = () => large && J.tenu && boite() ? J.tenu(lireB) : false;
 const surBouton = (x, y) => large && J.gpu && Gpu.surBouton(x, y);
-/* On bouge d'abord la vue si elle est zoomée, puis la caméra du jeu, au pixel près. */
-function glisser(mx, my) {
-  const e = base * ech, ax = vx, ay = vy; vx += mx; vy += my; placer();
-  if (!cam) return; const rx = mx - (vx - ax), ry = my - (vy - ay), a = cam;
-  cam = [borne(cam[0] - rx / e, J.carte[0] - LJ), borne(cam[1] - ry / e, J.carte[1] - HJ)]; if (cam[0] !== a[0] || cam[1] !== a[1]) bouger(cam[0], cam[1]);
+/* Le jardin suit le doigt tout de suite à l'écran ; la caméra du jeu le rattrape à son rythme. */
+function glisser(mx, my) {                                 // en points d'écran
+  mx /= base; my /= base; const a = ox, b = oy; ox += mx; oy += my; placer();
+  if (!cam) return; const n = [borne(cam[0] - (mx - (ox - a)) / z, J.carte[0] - LJ), borne(cam[1] - (my - (oy - b)) / z, J.carte[1] - HJ)];
+  if (n[0] !== cam[0] || n[1] !== cam[1]) { cam = n; bouger(cam[0], cam[1]); Gpu.camera(cam); }
 }
+function saisir() { if (!cam && boite()) { cam = camera().map(Math.floor); Gpu.camera(cam); } }
+function arreter() { cancelAnimationFrame(elan); elan = 0; cam = null; Gpu.camera(null); }
 const neutre = () => souris("mousemove", ...retrait(LJ / 2, HJ / 2));
 function clic(x, y, suite) {                               // descendre, remonter : le jeu doit voir les deux
   souris("mousemove", x, y); setTimeout(() => { souris("mousedown", x, y); setTimeout(() => { souris("mouseup", x, y); if (suite) setTimeout(suite, 60); }, 70); }, 34);
 }
-/* objet porté : affiché un peu au-dessus du doigt, pour le voir ; au bord de l'écran, le jeu défile tout seul */
-function porter(X, Y, p = 1) {
-  const m = 34; let [x, y] = versJeu(X, Y - attrape * p);
-  if (X < m) x = 0; else if (X > W - m) x = LJ - 1; if (Y - attrape * p < 14) y = 0; else if (Y > H - 14) y = HJ - 1; souris("mousemove", x, y); return [x, y];
+/* objet porté : affiché un peu au-dessus du doigt, pour le voir ; près du bord, le jardin défile */
+function porter(X, Y) { const [x, y] = retrait(...versJardin(X, Y - attrape)); souris("mousemove", x, y); return [x, y]; }
+function defiler() {                                       // à chaque image de l'écran
+  if (un && un.mode === "porte") {
+    const m = 60, v = d => d < m ? (m - d) / m * 9 : 0, dx = v(un.lx) - v(W - un.lx), dy = v(un.ly - attrape + 20) - v(H - un.ly);
+    if (dx || dy) { saisir(); glisser(dx, dy); porter(un.lx, un.ly); }
+  } else if (cam && !elan && !deux && !(un && un.mode === "glisse")) { const c = Gpu.camVue; if (Math.abs(Math.floor(c[0]) - cam[0]) <= 1.01 && Math.abs(Math.floor(c[1]) - cam[1]) <= 1.01) { cam = null; Gpu.camera(null); } }
 }
 function commencerElan(v) {
   let [a, b] = v, t = performance.now(); if (Math.hypot(a, b) < .12) return;
-  const f = () => { const n = performance.now(), d = Math.min(40, n - t); t = n; const k = Math.pow(.9965, d); a *= k; b *= k; if (Math.hypot(a, b) < .02) return; glisser(a * d, b * d); elan = requestAnimationFrame(f); }; elan = requestAnimationFrame(f);
+  const f = () => { const n = performance.now(), d = Math.min(40, n - t); t = n; const k = Math.pow(.9965, d); a *= k; b *= k; if (Math.hypot(a, b) < .02) { elan = 0; return; } glisser(a * d, b * d); elan = requestAnimationFrame(f); }; elan = requestAnimationFrame(f);
 }
 D.addEventListener("touchstart", ev => {
-  ev.preventDefault(); if (!enJeu) return; cancelAnimationFrame(elan);
+  ev.preventDefault(); if (!enJeu) return; cancelAnimationFrame(elan); elan = 0;
   if (ev.touches.length >= 2) {
     if (un) { clearTimeout(un.m); if (un.mode === "souris") souris("mouseup", sx, sy); if (un.mode === "porte") { un = null; return; } un = null; }
-    if (!large) return; deux = paire(ev.touches); deux.d0 = deux.d; deux.x0 = deux.x; deux.y0 = deux.y; deux.mode = ""; deux.t = performance.now(); cam = boite() ? camera() : null; return;
+    if (!large) return; deux = paire(ev.touches); deux.d0 = deux.d; deux.x0 = deux.x; deux.y0 = deux.y; deux.mode = ""; saisir(); return;
   }
-  const t = ev.touches[0], [x, y] = pos(t);
-  un = { X: t.clientX, Y: t.clientY, x, y, mode: "", lx: t.clientX, ly: t.clientY, v: [0, 0], t: performance.now(), bouton: surBouton(x, y), porte: tient() };
+  const t = ev.touches[0], [x, y] = pos(t), [tx, ty] = versToile(t.clientX, t.clientY);
+  un = { X: t.clientX, Y: t.clientY, x, y, mode: "", lx: t.clientX, ly: t.clientY, v: [0, 0], t: performance.now(), bouton: surBouton(tx, ty), porte: tient() }; if (large) zones(z < 1.01 && !un.porte || un.bouton);
   if (!large) { souris("mousemove", x, y); un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; souris("mousedown", un.x, un.y); } }, 60); return; }
   if (un.bouton || un.porte) souris("mousemove", x, y);
   if (!un.bouton && !un.porte) un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; souris("mousemove", un.x, un.y); setTimeout(() => souris("mousedown", un ? un.x : sx, un ? un.y : sy), 34); } }, 550);   // appui long : vrai glisser de souris
@@ -282,7 +290,7 @@ D.addEventListener("touchmove", ev => {
   ev.preventDefault();
   if (ev.touches.length >= 2 && deux) {
     const p = paire(ev.touches); if (!deux.mode) { if (Math.abs(p.d - deux.d0) > 10 || Math.hypot(p.x - deux.x0, p.y - deux.y0) > 8) { deux.mode = "zoom"; deux.d = p.d; deux.x = p.x; deux.y = p.y; } return; }
-    const n = Math.min(3, Math.max(1, ech * p.d / deux.d)), k = n / ech; vx = deux.x - (deux.x - vx) * k; vy = deux.y - (deux.y - vy) * k; ech = n; glisser(p.x - deux.x, p.y - deux.y); deux.x = p.x; deux.y = p.y; deux.d = p.d; return;
+    const n = Math.min(3, Math.max(1, z * p.d / deux.d)), k = n / z, [a, b] = [(deux.x - vx) / base, (deux.y - vy) / base]; ox = a - (a - ox) * k; oy = b - (b - oy) * k; z = n; glisser(p.x - deux.x, p.y - deux.y); deux.x = p.x; deux.y = p.y; deux.d = p.d; return;
   }
   if (!un || ev.touches.length !== 1) return; const t = ev.touches[0], X = t.clientX, Y = t.clientY, loin = Math.hypot(X - un.X, Y - un.Y);
   if (!un.mode && loin > (large ? SEUIL : 6)) {
@@ -292,33 +300,33 @@ D.addEventListener("touchmove", ev => {
     else if (un.bouton) {                                  // glisser un article hors de la boutique : on le prend, puis il suit le doigt
       un.mode = "prend"; const u = un; clic(un.x, un.y, () => { let n = 0; const f = () => { if (un !== u) { if (tient() && u.fin) deposer(...u.fin); return; } if (tient()) { u.mode = "porte"; u.debut = performance.now(); porter(u.lx, u.ly); } else if (n++ < 12) setTimeout(f, 40); }; f(); });
     }
-    else { un.mode = "glisse"; cam = boite() ? camera() : null; un.lx = X; un.ly = Y; un.t = performance.now(); neutre(); return; }
+    else { un.mode = "glisse"; saisir(); un.lx = X; un.ly = Y; un.t = performance.now(); neutre(); return; }
   }
   if (un.mode === "souris") { const [x, y] = versJeu(X, Y); un.x = x; un.y = y; souris("mousemove", x, y); }
-  else if (un.mode === "porte") porter(X, Y);
+  else if (un.mode === "porte") { zones(false); porter(X, Y); }
   else if (un.mode === "glisse") {
     const n = performance.now(), dt = Math.max(4, n - un.t), mx = X - un.lx, my = Y - un.ly; glisser(mx, my); const k = Math.min(1, dt / 40); un.v = [un.v[0] * (1 - k) + mx / dt * k, un.v[1] * (1 - k) + my / dt * k]; un.t = n;
   }
   un.lx = X; un.ly = Y;
 }, { passive: false });
-function deposer(X, Y) { const [x, y] = porter(X, Y); if (surBouton(x, y)) return; const [a, b] = retrait(x, y); clic(a, b); }
+function deposer(X, Y) { zones(false); if (surBouton(...versToile(X, Y))) return; clic(...porter(X, Y), () => zones(true)); }
 function leve(ev) {
   ev.preventDefault();
-  if (deux) { if (ev.touches.length >= 2) return; if (deux.mode === "zoom") { localStorage.setItem("alice.zoom", ech.toFixed(2)); deux.mode = "fini"; } if (ev.touches.length === 0) deux = null; return; }
+  if (deux) { if (ev.touches.length >= 2) return; if (deux.mode === "zoom") { fixerZoom(); deux.mode = "fini"; } if (ev.touches.length === 0) deux = null; return; }
   const u = un; un = null; if (!u) return; clearTimeout(u.m); if (ev.type === "touchcancel") { if (u.mode === "souris") souris("mouseup", sx, sy); return; }
   if (u.mode === "souris") { souris("mouseup", u.x, u.y); return; }
   if (u.mode === "glisse") { if (performance.now() - u.t < 70) commencerElan(u.v); return; }
   if (u.mode === "porte") return deposer(u.lx, u.ly);
   if (u.mode === "prend") { u.fin = [u.lx, u.ly]; return; }
-  clic(u.x, u.y, () => { if (u.bouton && !tient() && !un && large) neutre(); });
+  clic(u.x, u.y, () => { if (un || !large) return; if (u.bouton && !tient()) neutre(); else if (!u.bouton) souris("mousemove", ...retrait(u.x, u.y)); if (!u.bouton) zones(true); });
 }
 D.addEventListener("touchend", leve, { passive: false }); D.addEventListener("touchcancel", leve, { passive: false });
 
 /* ---------- boutons ---------- */
 function bulle(t, ms) { $("bulle").textContent = t; $("bulle").hidden = !t; if (ms) setTimeout(() => { if ($("bulle").textContent === t) $("bulle").hidden = true; }, ms); }
 let mt = 0; function temoin(t) { const e = $("temoin"); e.textContent = "✓ " + t; e.classList.add("vu"); clearTimeout(mt); mt = setTimeout(() => e.classList.remove("vu"), 1600); }
-$("bMenu").onclick = () => { $("menu").hidden = !$("menu").hidden; $("bVue").textContent = ech > 1.05 ? "Vue complète" : "Zoom"; };
-$("bVue").onclick = () => { $("menu").hidden = true; if (!large) return; const k = (ech > 1.05 ? 1 : 1.6) / ech; ech *= k; vx = W / 2 - (W / 2 - vx) * k; vy = H / 2 - (H / 2 - vy) * k; fixerZoom(); placer(); };
+$("bMenu").onclick = () => { $("menu").hidden = !$("menu").hidden; $("bVue").textContent = z > 1.05 ? "Vue complète" : "Zoom"; };
+$("bVue").onclick = () => { $("menu").hidden = true; if (!large) return; const k = (z > 1.05 ? 1 : 1.6) / z; z *= k; ox = LJ / 2 - (LJ / 2 - ox) * k; oy = HJ / 2 - (HJ / 2 - oy) * k; fixerZoom(); placer(); };
 $("bAide").onclick = () => { $("menu").hidden = true; $("aide").hidden = false; };
 document.querySelectorAll("[data-ferme]").forEach(b => b.onclick = () => { $(b.dataset.ferme).hidden = true; });
 document.querySelectorAll("[data-jeu]").forEach(b => b.onclick = () => jouer(b.dataset.jeu));
@@ -326,6 +334,6 @@ document.querySelectorAll("[data-jeu]").forEach(b => b.onclick = () => jouer(b.d
 document.addEventListener("gesturestart", e => e.preventDefault()); document.addEventListener("dblclick", e => e.preventDefault());
 if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-if (location.hostname === "127.0.0.1") window.essai = { souris, tient, surBouton, boite: o => lireB(o), ecranJeu, camera, sauverMaintenant, signature, envoyer, get vue() { return { W, H, ech, base, vx, vy, large }; }, JEUX };
+if (location.hostname === "127.0.0.1") window.essai = { zones, ecrire: (o, v) => mem().setInt32(B + o, v, true), souris, tient, surBouton, boite: o => lireB(o), ecranJeu, camera, sauverMaintenant, signature, envoyer, get vue() { return { W, H, z, ox, oy, base, vx, vy, large, un: un && un.mode, cam }; }, JEUX };
 ouvrir();
 })();

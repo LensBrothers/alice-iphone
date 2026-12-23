@@ -56,10 +56,19 @@ static u32 L = 640, H = 480, prochain = 2; static HANDLE tas; static HWND fen; s
 #define LOT 400
 #define BOUTON (*(volatile u32 *)0xa49f80)      /* mis a 1 par le jeu retouche pendant qu'il dessine ses boutons */
 static struct { short x, y, sx, sy, w, h; } lot[LOT]; static u32 nlot, lotId, lotMel;
+int ecran __asm__("_ecran"); u32 retour __asm__("_retour");      /* ecran : dessin fixe (boutons, texte, fenetres), par opposition au jardin qui defile */
+#define FIXE(n, t) __attribute__((naked)) static void n(void) { __asm__("popl _retour\n movl $1, _ecran\n movl $" #t ", %eax\n call *%eax\n movl $0, _ecran\n jmp *_retour"); }
+FIXE(fixe1, 0x426dc0) FIXE(fixe0, 0x426c90)
+static void marquer(void) {      /* les appels de dessin fixes du jeu passent par ces relais */
+    static const u32 A[] = { 0x42c261, 0x42c2e2, 0x42c320, 0x42c35c, 0x42c38d, 0x42c3e1, 0x42c424, 0x42c466, 0x42c48f, 0x42c67d, 0x42e109, 0x42e1a3 }, B[] = { 0x411a8c, 0x411bee, 0x4125c1, 0x412aa3, 0x41363e, 0x41369d };
+    DWORD d; u32 i; VirtualProtect((void *)0x401000, 0x38000, PAGE_EXECUTE_READWRITE, &d);
+    for (i = 0; i < 12; i++) if (*(u8 *)A[i] == 0xe8 && A[i] + 5 + *(int *)(A[i] + 1) == 0x426dc0) *(int *)(A[i] + 1) = (int)fixe1 - (int)A[i] - 5;
+    for (i = 0; i < 6; i++) if (*(u8 *)B[i] == 0xe8 && B[i] + 5 + *(int *)(B[i] + 1) == 0x426c90) *(int *)(B[i] + 1) = (int)fixe0 - (int)B[i] - 5;
+}
 static void vide(void) { if (nlot) { u32 v[] = { QUADS, lotId, lotMel, nlot }; place(16 + nlot * 12); mots(4, v); octets(lot, nlot * 12); nlot = 0; } }
 static void rect(u32 id, u32 mel, int x, int y, int sx, int sy, int w, int h) {
     if (nlot == LOT || id != lotId || mel != lotMel) vide();
-    lotId = id; lotMel = mel; lot[nlot].x = x; lot[nlot].y = y; lot[nlot].sx = sx; lot[nlot].sy = sy; lot[nlot].w = w; lot[nlot].h = h | (BOUTON ? 0x4000 : 0); nlot++;
+    lotId = id; lotMel = mel; lot[nlot].x = x; lot[nlot].y = y; lot[nlot].sx = sx; lot[nlot].sy = sy; lot[nlot].w = w; lot[nlot].h = h | (BOUTON ? 0x4000 : 0) | (ecran ? 0x2000 : 0); nlot++;
 }
 static u32 ligne[2048];
 #define RIEN16 0x0861
@@ -111,7 +120,7 @@ static void coller(void) {
     if (o.x || o.y || r.right != (int)L || r.bottom != (int)H) { SetWindowLongA(fen, GWL_STYLE, WS_POPUP | WS_VISIBLE); SetWindowPos(fen, HWND_TOP, 0, 0, L, H, SWP_SHOWWINDOW | SWP_FRAMECHANGED); }
 }
 static HRESULT montrer(void) {
-    static u32 image; vide(); CMD(PRESENT, ++image); P[0].w = W; if (image % 64 == 5) coller();
+    static u32 image; vide(); CMD(PRESENT, ++image, *(u32 *)0xa1771c, *(u32 *)0xa17720); P[0].w = W; if (image % 64 == 5) coller();
     { static u32 vu; int i = 0; while (P[2].w == vu && i++ < 25) Sleep(1); vu = P[2].w; }        /* une image du jeu par image de l'ecran : ni trop vite, ni temps mort */
     return 0;
 }
@@ -136,7 +145,7 @@ static M(HRESULT) s_getdc(Surf *o, HDC *r) {
 static M(HRESULT) s_reldc(Surf *o, HDC h) {
     int x, y, a = L, b = -1, c = H, d = -1; GdiFlush();
     for (y = 0; y < (int)H; y++) { u32 *q = dib + y * L; for (x = 0; x < (int)L; x++) if (q[x] != RIEN) { if (x < a) a = x; if (x > b) b = x; if (y < c) c = y; d = y; } }
-    if (b >= a) envoieTouche(dib, a, c, b - a + 1, d - c + 1); return 0;
+    ecran = 1; if (b >= a) envoieTouche(dib, a, c, b - a + 1, d - c + 1); ecran = 0; return 0;
 }
 static Surf *neuve(int genre, u32 w, u32 h);
 static M(HRESULT) s_attache(Surf *o, void *c, Surf **r) { *r = fond ? fond : (fond = neuve(FOND, L, H)); return 0; }
@@ -164,5 +173,5 @@ static void *vdd[] = { F(z3), F(z1), F(z1), F(z1), F(d_clip), F(e5), F(d_surf), 
 static void son(void) {      /* le melangeur MMX de FMOD sort du silence dans le moteur web : on prend celui qui calcule en virgule flottante */
     HMODULE h = GetModuleHandleA("fmod.dll"); int (__stdcall *m)(int) = h ? (void *)GetProcAddress(h, "_FSOUND_SetMixer@4") : 0; if (m) m(5);
 }
-__declspec(dllexport) HRESULT __stdcall DirectDrawCreate(void *g, void **r, void *u) { son(); tas = GetProcessHeap(); init(); dd[0] = vdd; *r = dd; return 0; }
+__declspec(dllexport) HRESULT __stdcall DirectDrawCreate(void *g, void **r, void *u) { son(); marquer(); tas = GetProcessHeap(); init(); dd[0] = vdd; *r = dd; return 0; }
 BOOL WINAPI DllMainCRTStartup(HINSTANCE h, DWORD r, LPVOID p) { return TRUE; }
