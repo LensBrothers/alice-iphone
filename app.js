@@ -3,9 +3,9 @@
 const $ = id => document.getElementById(id), attendre = ms => new Promise(r => setTimeout(r, ms));
 /* ---------- les deux jeux ---------- */
 const JEUX = {
-  alice1: { nom: "Alice Greenfingers", exe: "AliceGreenfingers.exe", LJ: 1040, HJ: 480, carte: [1280, 960], jardin: 2, gpu: "alice.dll", rentre: true,
+  alice1: { nom: "Alice Greenfingers", exe: "AliceGreenfingers.exe", LJ: 1040, HJ: 480, carte: [1280, 960], jardin: 2, gpu: "alice.dll", rentre: true, tenu: lire => lire(92) === -1,
     fichiers: ["resume.bin", "settings.bin"], temoin: "resume.bin", taille: 1017040 },
-  alice2: { nom: "Alice Greenfingers 2", exe: "AliceGreenfingers2.exe", LJ: 640, HJ: 480, carte: [1280, 960], jardin: 0, gpu: "d3d8.dll",
+  alice2: { nom: "Alice Greenfingers 2", exe: "AliceGreenfingers2.exe", LJ: 1024, HJ: 480, carte: [1280, 960], jardin: 0, gpu: "d3d8.dll", rentre: true,
     fichiers: ["settings.bin", "resume.000", "resume.001", "resume.002", "resume.003", "resume.004", "resume.005", "resume.006"], temoin: "settings.bin" },
 };
 if (location.hostname !== "127.0.0.1") delete JEUX.alice2;   // pas encore prêt
@@ -109,7 +109,8 @@ async function jouer(id) {
     const lanceur = (await (await fetch("moteur/boxedwine-shell.js")).text()).replace('var params = ["-root", "/root"];', `var params = ["-root", "/root", "-resolution", "${LJ}x${HJ}"];`);
     const s = document.createElement("script");
     s.textContent = lanceur + `\n;Config.isRunningInline=true;Config.urlParams="root=boxedwine&app=partie.zip&p=${J.exe}&auto=true&sound=true&bpp=${J.bpp || 32}";
-      Module.canvas=document.getElementById("canvas");Module.print=Module.printErr=()=>{};Module.setStatus=()=>{};Module.locateFile=f=>"moteur/"+f;`;
+      Module.canvas=document.getElementById("canvas");Module.print=Module.printErr=()=>{};Module.setStatus=()=>{};Module.locateFile=f=>"moteur/"+f;Module.relance=window.relance;`;
+    { const c = new MessageChannel(), q = []; c.port1.onmessage = () => { const f = q.shift(); f(); if (J.gpu) Gpu.vider(); }; window.relance = f => { q.push(f); c.port2.postMessage(0); }; }   // sans les 4 ms perdues de setTimeout
     for (const n of ["vue", "canvas"]) $(n).style.cssText += `width:${LJ}px;height:${HJ}px;`;
     petit.width = LJ; petit.height = HJ; if (J.gpu) { toile = $("gpu"); toile.hidden = false; Gpu.demarrer(toile); } else toile = $("canvas"); document.body.append(s); await script("moteur/boxedwine.js");
     await premiereImage();
@@ -151,6 +152,12 @@ async function sauverMaintenant() {
   if (!boite()) return false; const n = lireB(48); mem().setInt32(B + 44, 1, true);
   for (let i = 0; i < 40; i++) { await attendre(100); if (lireB(48) !== n) return true; } return false;
 }
+
+/* vitesse réelle, notée avec la partie : images du jeu et de l'écran par seconde, plus long arrêt */
+{ let ec = 0, t0 = 0, im = 0, pire = 0, av = 0, mots = "";
+  const f = t => { requestAnimationFrame(f); if (!enJeu || document.hidden) { t0 = 0; return; } if (!t0) { t0 = av = t; ec = pire = 0; im = Gpu.images; return; }
+    ec++; pire = Math.max(pire, t - av); av = t; if (t - t0 > 10000) { const s = (t - t0) / 1000; mots = `jeu ${((Gpu.images - im) / s).toFixed(0)} i/s, ecran ${(ec / s).toFixed(0)} i/s, arret max ${pire.toFixed(0)} ms, ${innerWidth}x${innerHeight}@${devicePixelRatio}`; t0 = 0; } };
+  requestAnimationFrame(f); window.vitesse = () => mots; }
 
 /* ---------- sauvegarde ---------- */
 const fs = () => BrowserFS.BFSRequire("fs"), DOSSIER = "/root/home/username/files/";
@@ -229,53 +236,81 @@ function suivre() {
 addEventListener("resize", () => setTimeout(disposer, 60)); addEventListener("orientationchange", () => setTimeout(disposer, 300));
 const fixerZoom = () => localStorage.setItem("alice.zoom", ech.toFixed(2));
 
-/* ---------- doigts ---------- */
-const D = $("doigts"); let un = null, deux = null, elan = 0;
-const pos = t => { const e = base * (large ? ech : 1); return [Math.max(0, Math.min((large ? LJ : 640) - 1, (t.clientX - vx) / e)), Math.max(0, Math.min(HJ - 1, (t.clientY - vy) / e))]; };
+/* ---------- doigts ----------
+   un doigt qui glisse : on déplace le jardin (avec élan) ; petit toucher : clic
+   objet dans les mains, ou glissé depuis la boutique : il suit le doigt et se dépose quand on lâche, comme un dossier
+   deux doigts : zoom (et déplacement) ; dans les menus du jeu, le doigt est la souris */
+const D = $("doigts"), SEUIL = 11, attrape = 46; let un = null, deux = null, elan = 0, cam = null;
+const versJeu = (x, y) => { const e = base * (large ? ech : 1); return [Math.max(0, Math.min((large ? LJ : 640) - 1, (x - vx) / e)), Math.max(0, Math.min(HJ - 1, (y - vy) / e))]; };
+const pos = t => versJeu(t.clientX, t.clientY);
 const paire = l => ({ x: (l[0].clientX + l[1].clientX) / 2, y: (l[0].clientY + l[1].clientY) / 2, d: Math.hypot(l[0].clientX - l[1].clientX, l[0].clientY - l[1].clientY) });
 const borne = (v, m) => Math.max(0, Math.min(m, v));
-/* Glisser : on bouge d'abord la vue si elle est zoomée, puis la caméra du jeu, au pixel près. */
-let cam = null;
+const tient = () => large && J.tenu && boite() ? J.tenu(lireB) : false;
+const surBouton = (x, y) => large && J.gpu && Gpu.surBouton(x, y);
+/* On bouge d'abord la vue si elle est zoomée, puis la caméra du jeu, au pixel près. */
 function glisser(mx, my) {
   const e = base * ech, ax = vx, ay = vy; vx += mx; vy += my; placer();
-  if (!cam) return; const rx = mx - (vx - ax), ry = my - (vy - ay);
-  cam = [borne(cam[0] - rx / e, J.carte[0] - LJ), borne(cam[1] - ry / e, J.carte[1] - HJ)]; if (rx || ry) bouger(cam[0], cam[1]);
+  if (!cam) return; const rx = mx - (vx - ax), ry = my - (vy - ay), a = cam;
+  cam = [borne(cam[0] - rx / e, J.carte[0] - LJ), borne(cam[1] - ry / e, J.carte[1] - HJ)]; if (cam[0] !== a[0] || cam[1] !== a[1]) bouger(cam[0], cam[1]);
+}
+const neutre = () => souris("mousemove", ...retrait(LJ / 2, HJ / 2));
+function clic(x, y, suite) {                               // descendre, remonter : le jeu doit voir les deux
+  souris("mousemove", x, y); setTimeout(() => { souris("mousedown", x, y); setTimeout(() => { souris("mouseup", x, y); if (suite) setTimeout(suite, 60); }, 70); }, 34);
+}
+/* objet porté : affiché un peu au-dessus du doigt, pour le voir ; au bord de l'écran, le jeu défile tout seul */
+function porter(X, Y, p = 1) {
+  const m = 34; let [x, y] = versJeu(X, Y - attrape * p);
+  if (X < m) x = 0; else if (X > W - m) x = LJ - 1; if (Y - attrape * p < 14) y = 0; else if (Y > H - 14) y = HJ - 1; souris("mousemove", x, y); return [x, y];
+}
+function commencerElan(v) {
+  let [a, b] = v, t = performance.now(); if (Math.hypot(a, b) < .12) return;
+  const f = () => { const n = performance.now(), d = Math.min(40, n - t); t = n; const k = Math.pow(.9965, d); a *= k; b *= k; if (Math.hypot(a, b) < .02) return; glisser(a * d, b * d); elan = requestAnimationFrame(f); }; elan = requestAnimationFrame(f);
 }
 D.addEventListener("touchstart", ev => {
   ev.preventDefault(); if (!enJeu) return; cancelAnimationFrame(elan);
   if (ev.touches.length >= 2) {
-    if (un) { clearTimeout(un.m); if (un.bas) souris("mouseup", sx, sy); un = null; }
-    if (!large) return; deux = paire(ev.touches); deux.d0 = deux.d; deux.x0 = deux.x; deux.y0 = deux.y; deux.mode = ""; deux.v = [0, 0]; deux.t = performance.now();
-    cam = boite() ? camera() : null; souris("mousemove", ...retrait(LJ / 2, HJ / 2)); return;
+    if (un) { clearTimeout(un.m); if (un.mode === "souris") souris("mouseup", sx, sy); if (un.mode === "porte") { un = null; return; } un = null; }
+    if (!large) return; deux = paire(ev.touches); deux.d0 = deux.d; deux.x0 = deux.x; deux.y0 = deux.y; deux.mode = ""; deux.t = performance.now(); cam = boite() ? camera() : null; return;
   }
-  const [x, y] = pos(ev.touches[0]); souris("mousemove", x, y); un = { x, y, bas: false };
-  un.m = setTimeout(() => { if (un && !un.bas) { un.bas = true; souris("mousedown", un.x, un.y); } }, 130);
+  const t = ev.touches[0], [x, y] = pos(t);
+  un = { X: t.clientX, Y: t.clientY, x, y, mode: "", lx: t.clientX, ly: t.clientY, v: [0, 0], t: performance.now(), bouton: surBouton(x, y), porte: tient() };
+  if (!large) { souris("mousemove", x, y); un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; souris("mousedown", un.x, un.y); } }, 60); return; }
+  if (un.bouton || un.porte) souris("mousemove", x, y);
+  if (!un.bouton && !un.porte) un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; souris("mousemove", un.x, un.y); setTimeout(() => souris("mousedown", un ? un.x : sx, un ? un.y : sy), 34); } }, 550);   // appui long : vrai glisser de souris
 }, { passive: false });
 D.addEventListener("touchmove", ev => {
   ev.preventDefault();
   if (ev.touches.length >= 2 && deux) {
-    const p = paire(ev.touches);
-    if (!deux.mode) { if (Math.abs(p.d - deux.d0) > 24) deux.mode = "zoom"; else if (Math.hypot(p.x - deux.x0, p.y - deux.y0) > 8) deux.mode = "glisse"; else return; }
-    const mx = p.x - deux.x, my = p.y - deux.y, t = performance.now(), dt = Math.max(8, t - deux.t);
-    if (deux.mode === "zoom") { const n = Math.min(3, Math.max(1, ech * p.d / deux.d)), k = n / ech; vx = p.x - (p.x - vx) * k + mx; vy = p.y - (p.y - vy) * k + my; ech = n; placer(); }
-    else { glisser(mx, my); deux.v = [mx / dt * .5 + deux.v[0] * .5, my / dt * .5 + deux.v[1] * .5]; }
-    deux.x = p.x; deux.y = p.y; deux.d = p.d; deux.t = t; return;
+    const p = paire(ev.touches); if (!deux.mode) { if (Math.abs(p.d - deux.d0) > 10 || Math.hypot(p.x - deux.x0, p.y - deux.y0) > 8) { deux.mode = "zoom"; deux.d = p.d; deux.x = p.x; deux.y = p.y; } return; }
+    const n = Math.min(3, Math.max(1, ech * p.d / deux.d)), k = n / ech; vx = deux.x - (deux.x - vx) * k; vy = deux.y - (deux.y - vy) * k; ech = n; glisser(p.x - deux.x, p.y - deux.y); deux.x = p.x; deux.y = p.y; deux.d = p.d; return;
   }
-  if (un && ev.touches.length === 1) { const [x, y] = pos(ev.touches[0]); if (Math.hypot(x - un.x, y - un.y) > 6 || un.bas) { un.x = x; un.y = y; souris("mousemove", x, y); } }
+  if (!un || ev.touches.length !== 1) return; const t = ev.touches[0], X = t.clientX, Y = t.clientY, loin = Math.hypot(X - un.X, Y - un.Y);
+  if (!un.mode && loin > (large ? SEUIL : 6)) {
+    clearTimeout(un.m);
+    if (!large) { un.mode = "souris"; souris("mousedown", un.x, un.y); }
+    else if (un.porte) un.mode = "porte";
+    else if (un.bouton) {                                  // glisser un article hors de la boutique : on le prend, puis il suit le doigt
+      un.mode = "prend"; const u = un; clic(un.x, un.y, () => { let n = 0; const f = () => { if (un !== u) { if (tient() && u.fin) deposer(...u.fin); return; } if (tient()) { u.mode = "porte"; u.debut = performance.now(); porter(u.lx, u.ly); } else if (n++ < 12) setTimeout(f, 40); }; f(); });
+    }
+    else { un.mode = "glisse"; cam = boite() ? camera() : null; un.lx = X; un.ly = Y; un.t = performance.now(); neutre(); return; }
+  }
+  if (un.mode === "souris") { const [x, y] = versJeu(X, Y); un.x = x; un.y = y; souris("mousemove", x, y); }
+  else if (un.mode === "porte") porter(X, Y);
+  else if (un.mode === "glisse") {
+    const n = performance.now(), dt = Math.max(4, n - un.t), mx = X - un.lx, my = Y - un.ly; glisser(mx, my); const k = Math.min(1, dt / 40); un.v = [un.v[0] * (1 - k) + mx / dt * k, un.v[1] * (1 - k) + my / dt * k]; un.t = n;
+  }
+  un.lx = X; un.ly = Y;
 }, { passive: false });
+function deposer(X, Y) { const [x, y] = porter(X, Y); if (surBouton(x, y)) return; const [a, b] = retrait(x, y); clic(a, b); }
 function leve(ev) {
   ev.preventDefault();
-  if (deux) {
-    if (ev.touches.length >= 2) return;
-    if (deux.mode === "zoom") fixerZoom();
-    if (deux.mode === "glisse" && performance.now() - deux.t < 60) {          // élan
-      let [a, b] = deux.v, t = performance.now(); const f = () => { const n = performance.now(), d = n - t; t = n; const k = Math.pow(.995, d); a *= k; b *= k; if (Math.hypot(a, b) < .03) return; glisser(a * d, b * d); elan = requestAnimationFrame(f); }; elan = requestAnimationFrame(f);
-    }
-    if (deux.mode !== "fini") deux.mode = "fini"; if (ev.touches.length === 0) deux = null; return;
-  }
-  const u = un; un = null; if (!u) return; clearTimeout(u.m);
-  const fin = () => { souris("mouseup", u.x, u.y); setTimeout(() => { const [x, y] = retrait(u.x, u.y); if (!un && !deux && (x !== u.x || y !== u.y)) souris("mousemove", x, y); }, 180); };
-  if (u.bas) fin(); else { souris("mousedown", u.x, u.y); setTimeout(fin, 160); }
+  if (deux) { if (ev.touches.length >= 2) return; if (deux.mode === "zoom") { localStorage.setItem("alice.zoom", ech.toFixed(2)); deux.mode = "fini"; } if (ev.touches.length === 0) deux = null; return; }
+  const u = un; un = null; if (!u) return; clearTimeout(u.m); if (ev.type === "touchcancel") { if (u.mode === "souris") souris("mouseup", sx, sy); return; }
+  if (u.mode === "souris") { souris("mouseup", u.x, u.y); return; }
+  if (u.mode === "glisse") { if (performance.now() - u.t < 70) commencerElan(u.v); return; }
+  if (u.mode === "porte") return deposer(u.lx, u.ly);
+  if (u.mode === "prend") { u.fin = [u.lx, u.ly]; return; }
+  clic(u.x, u.y, () => { if (u.bouton && !tient() && !un && large) neutre(); });
 }
 D.addEventListener("touchend", leve, { passive: false }); D.addEventListener("touchcancel", leve, { passive: false });
 
@@ -291,6 +326,6 @@ document.querySelectorAll("[data-jeu]").forEach(b => b.onclick = () => jouer(b.d
 document.addEventListener("gesturestart", e => e.preventDefault()); document.addEventListener("dblclick", e => e.preventDefault());
 if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-if (location.hostname === "127.0.0.1") window.essai = { boite: o => lireB(o), ecranJeu, camera, sauverMaintenant, signature, envoyer, get vue() { return { W, H, ech, base, vx, vy, large }; }, JEUX };
+if (location.hostname === "127.0.0.1") window.essai = { souris, tient, surBouton, boite: o => lireB(o), ecranJeu, camera, sauverMaintenant, signature, envoyer, get vue() { return { W, H, ech, base, vx, vy, large }; }, JEUX };
 ouvrir();
 })();

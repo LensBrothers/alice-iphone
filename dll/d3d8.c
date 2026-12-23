@@ -91,6 +91,8 @@ static M(HRESULT) b_lock(Obj *o, u32 off, u32 n, u8 **p, u32 f) { *p = o->mem + 
 static M(HRESULT) b_desc(Obj *o, u32 *d) { d[0] = o->fmt; d[1] = 6; d[2] = 0; d[3] = 0; d[4] = o->taille; d[5] = 0; return 0; }
 static void *vbuf[] = { F(o_qi), F(o_addref), F(o_release), F(e2), F(e5), F(e4), F(z2), F(z2), F(z1), F(z1), F(z1), F(b_lock), F(z1), F(b_desc) };
 
+volatile u32 BO[24] __asm__("_BO");
+#define LARGE 1024
 /* ---------- peripherique ---------- */
 static u32 rs[256], ts[8][32]; static Obj *tex0, *vb, *ib; static u32 pas, fvf, base; static u32 L = 640, H = 480; static HWND fen; static void *dev[1], *d3d[1];
 static M(HRESULT) d_qi(T, void *g, void **r) { *r = t; return 0; }
@@ -108,12 +110,13 @@ static void coller(void) {      /* sans cadre, en haut a gauche : un point de l'
     RECT r; POINT o; o.x = o.y = 0; ClientToScreen(fen, &o); GetClientRect(fen, &r);
     if (o.x || o.y || r.right != (int)L || r.bottom != (int)H) { SetWindowLongA(fen, GWL_STYLE, WS_POPUP | WS_VISIBLE); SetWindowPos(fen, HWND_TOP, 0, 0, L, H, SWP_SHOWWINDOW | SWP_FRAMECHANGED); }
 }
+static void chaqueImage(void);
 static M(HRESULT) d_present(T, void *a, void *b, void *c, void *d) {
-    static u32 image; int i = 0; CMD(PRESENT, ++image); P[0].w = W; if (image % 64 == 5) coller();
-    while (libre() < N - 400000 && i < 60) Sleep(i++ < 2 ? 0 : 1);      /* laisse la page dessiner */
+    static u32 image; CMD(PRESENT, ++image); P[0].w = W; chaqueImage(); if (image % 64 == 5) coller();
+    { static u32 vu; int i = 0; while (P[2].w == vu && i++ < 25) Sleep(1); vu = P[2].w; }        /* une image du jeu par image de l'ecran : ni trop vite, ni temps mort */
     return 0;
 }
-static M(HRESULT) d_reset(T, u32 *p) { if (p[0]) L = p[0]; if (p[1]) H = p[1]; CMD(INIT, L, H); return 0; }
+static M(HRESULT) d_reset(T, u32 *p) { if (BO[0]) p[0] = LARGE, p[1] = 480; if (p[0]) L = p[0]; if (p[1]) H = p[1]; CMD(INIT, L, H); return 0; }
 static M(HRESULT) d_ctex(T, u32 w, u32 h, u32 n, u32 u, u32 f, u32 pool, Obj **r) {
     Obj *o = neuf(GTEX, vtex), *s = neuf(GSURF, vsurf); o->id = prochain++; o->w = s->w = w; o->h = s->h = h; o->fmt = s->fmt = f; o->surf = s; s->tex = o; CMD(TEX, o->id, w, h, f); *r = o; return 0;
 }
@@ -140,11 +143,20 @@ static M(HRESULT) d_svs(T, u32 h) { fvf = h; return 0; }
 static M(HRESULT) d_svb(T, u32 s, Obj *o, u32 p) { if (!s) { vb = o; pas = p; } return 0; }
 static M(HRESULT) d_sib(T, Obj *o, u32 b) { ib = o; base = b; return 0; }
 static u32 sommets(u32 t, u32 n) { return t == 1 ? n : t == 2 ? n * 2 : t == 3 ? n + 1 : t == 4 ? n * 3 : n + 2; }
+/* ---------- Alice 2 : ecran large, boutons rentres, sauvegarde automatique ---------- */
+int groupe __asm__("_groupe"); static int ax, ay;      /* groupe de boutons en cours de dessin : 1 = gauche, 2 = barre MODE */
+/* boite aux lettres avec la page : memes cases que pour Alice 1 */
+static u8 bouge[8192];
+static const u8 *decale(const u8 *q, u32 k) {
+    u32 i; if (!groupe || k * pas > sizeof bouge) return q; copie(bouge, q, k * pas);
+    for (i = 0; i < k; i++) { float *v = (float *)(bouge + i * pas); v[0] += (float)ax; v[1] += (float)ay; } return bouge;
+}
 static void entete(u32 type, u32 n, u32 p, u32 octs) {
     u32 v[] = { DRAW, type, n, p, fvf, tex0 ? tex0->id : 0, rs[27], rs[19], rs[20], rs[15] | rs[24] << 8, ts[0][1], ts[0][4], ts[0][16], ts[0][13], octs };
+    if (groupe) v[9] |= 0x10000 | (H + ay) << 20;      /* rien sous le bas du groupe */
     place(sizeof v + octs); mots(sizeof v / 4, v);
 }
-static M(HRESULT) d_draw(T, u32 type, u32 deb, u32 n) { u32 k = sommets(type, n); if (!vb || !n) return 0; entete(type, k, pas, k * pas); octets(vb->mem + deb * pas, k * pas); return 0; }
+static M(HRESULT) d_draw(T, u32 type, u32 deb, u32 n) { u32 k = sommets(type, n); if (!vb || !n) return 0; entete(type, k, pas, k * pas); octets(decale(vb->mem + deb * pas, k), k * pas); return 0; }
 static M(HRESULT) d_drawup(T, u32 type, u32 n, void *p, u32 s) { u32 k = sommets(type, n); entete(type, k, s, k * s); octets(p, k * s); return 0; }
 static M(HRESULT) d_drawi(T, u32 type, u32 mi, u32 nv, u32 deb, u32 n) {
     u32 k = sommets(type, n), i; unsigned short *x; if (!vb || !ib || !n) return 0; x = (unsigned short *)ib->mem + deb;
@@ -168,7 +180,7 @@ static M(HRESULT) i_enum(T, u32 a, u32 i, u32 *m) { if (i) return 0x8876086a; re
 static M(HRESULT) i_dmode(T, u32 a, u32 *m) { return d_mode(t, m); }
 static M(HRESULT) i_caps(T, u32 a, u32 b, u32 *c) { return caps(c); }
 static M(HRESULT) i_create(T, u32 a, u32 ty, HWND h, u32 f, u32 *p, void **r) {
-    init(); if (p[0]) L = p[0]; if (p[1]) H = p[1]; fen = p[6] ? (HWND)p[6] : h;
+    init(); if (BO[0]) p[0] = LARGE, p[1] = 480; if (p[0]) L = p[0]; if (p[1]) H = p[1]; fen = p[6] ? (HWND)p[6] : h;
     coller();
     rs[27] = 0; rs[19] = 2; rs[20] = 1; ts[0][1] = 4; ts[0][4] = 2; ts[0][13] = ts[0][14] = 1;
     CMD(INIT, L, H); dev[0] = vdev; *r = dev; return 0;
@@ -177,6 +189,42 @@ static M(u32) i_ref(T) { return 1; }
 static M(HRESULT) i_dt(T, u32 a, u32 b, u32 c, u32 d, u32 e) { return 0; }
 static M(HRESULT) i_df(T, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { return 0; }
 static void *vd3d[] = { F(d_qi), F(i_ref), F(i_ref), F(z2), F(i_ref), F(i_id), F(i_nb), F(i_enum), F(i_dmode), F(i_dt), F(i_df), F(i_dt), F(i_dt), F(i_caps), F(z2), F(i_create) };
+
+#define V(a) (*(volatile int *)(a))
+u32 retour __asm__("_retour");
+#define DESSIN(n, t, g) __attribute__((naked)) static void n(void) { __asm__("popl _retour\n movl $" #g ", _groupe\n movl $" #t ", %eax\n pushl %ecx\n call _regler\n popl %ecx\n movl $" #t ", %eax\n call *%eax\n movl $0, _groupe\n jmp *_retour"); }
+void regler(void) __asm__("_regler"); void regler(void) { ax = (int)BO[groupe == 2 ? 18 : 16] + (groupe == 2 ? LARGE - 664 : 0); ay = (int)BO[17]; }
+DESSIN(g280, 0x43f280, 1) DESSIN(g2d0, 0x43f2d0, 1) DESSIN(g160, 0x43f160, 1) DESSIN(g340, 0x43d340, 1) DESSIN(d280, 0x43f280, 2) DESSIN(d160, 0x43f160, 2)
+/* zones a toucher : on deplace le rectangle verifie par le jeu */
+#define ZONE(n, t, c, plus) __attribute__((naked)) static void n(void) { __asm__("movl _BO+" #c ", %eax\n addl $" #plus ", %eax\n addl %eax, 4(%esp)\n movl _BO+68, %eax\n addl %eax, 8(%esp)\n movl $" #t ", %eax\n jmp *%eax"); }
+ZONE(zg, 0x42ed60, 64, 0) ZONE(zd, 0x42ed60, 72, 360) ZONE(zh, 0x42e080, 64, 0)
+static int bon;
+static void octet(u32 a, u8 v, u8 n) { if (*(u8 *)a == v) *(u8 *)a = n; }
+static void mot(u32 a, u32 v, u32 n) { if (*(u32 *)a == v) *(u32 *)a = n; }
+static void appel(u32 a, u32 t, void *f) { if (*(u8 *)a == 0xe8 && a + 5 + *(int *)(a + 1) == t) *(int *)(a + 1) = (int)f - (int)a - 5; else bon = 0; }
+static void adapter(void) {
+    static const u32 G280[] = { 0x42d0cc, 0x42d144, 0x42d353, 0x42d3a2, 0x42d4db, 0x42d4f8, 0x42d682, 0x42d6c5, 0x42d793 }, G160[] = { 0x42d1fb, 0x42d277, 0x42d652, 0x42d89f }, G2D0[] = { 0x42d29a, 0x42d327, 0x42d3c7, 0x42d40e, 0x42d454, 0x42d750, 0x42d819 }, G340[] = { 0x42d2ea, 0x42d4a1, 0x42d736, 0x42d7ff, 0x42d900 };
+    static const u32 ZG[] = { 0x42bd79, 0x42bd95, 0x42bde7, 0x42be19, 0x42c0c5, 0x42c142, 0x42c171, 0x42c355 };
+    DWORD d; u32 i; P[1].w = V(0x95ef04); P[1].r = V(0x9652e8); if (V(0x95ef04) != 640 || V(0x9652e8) != 480) return;      /* autre version du jeu : on ne touche a rien */
+    VirtualProtect((void *)0x401000, 0x4a000, PAGE_EXECUTE_READWRITE, &d); bon = 1;
+    for (i = 0; i < 9; i++) appel(G280[i], 0x43f280, g280); for (i = 0; i < 4; i++) appel(G160[i], 0x43f160, g160); for (i = 0; i < 7; i++) appel(G2D0[i], 0x43f2d0, g2d0); for (i = 0; i < 5; i++) appel(G340[i], 0x43d340, g340);
+    appel(0x42d917, 0x43f280, d280); appel(0x42d935, 0x43f280, d280); appel(0x42d961, 0x43f280, d280); appel(0x42d9c7, 0x43f160, d160);
+    for (i = 0; i < 8; i++) appel(ZG[i], 0x42ed60, zg); appel(0x42c088, 0x42e080, zh); appel(0x42c4db, 0x42ed60, zd); appel(0x42c510, 0x42ed60, zd);
+    V(0x95ef04) = LARGE; mot(0x41de87, 639, LARGE - 1); mot(0x41dec3, 630, LARGE - 10); octet(0x41e003, 0xec, 0xe0); octet(0x40c89d, 0xec, 0xe0); mot(0x4076d0, 640, LARGE);
+    { static const u32 k = 0x5a17c3e9; volatile u32 a = 0x43494c41 ^ k, b = 0x4f425f45 ^ k, c = 0x3145545f ^ k, e = 0x5a5a7e21 ^ k; BO[0] = a ^ k; BO[1] = b ^ k; BO[2] = c ^ k; BO[3] = e ^ k; }
+    BO[20] = bon;
+}
+/* une fois par image, dans le fil du jeu */
+static void chaqueImage(void) {
+    static u32 t0; static int avant = -1; int dedans = V(0x928dc4) == 0 && V(0x929a50) != 0, etat = dedans ? 0 : V(0x928dc4) ? V(0x928dc4) : 99; u32 t; if (!BO[0]) return;
+    if (BO[6] == 1) { V(0x966294) = BO[7]; V(0x966298) = BO[8]; BO[6] = 0; }
+    BO[9] = V(0x966294); BO[10] = V(0x966298); BO[4] = etat; BO[5] = V(0x929a50); t = GetTickCount();
+    if (dedans && avant != 0) t0 = t;
+    if (BO[11] == 1 || (dedans && t - t0 > 10000)) {
+        t0 = t; BO[11] = 0; if (dedans) ((void (*)(int))0x418dd0)(V(0x929a58)); ((void (*)(int))0x417e60)(0); BO[12]++;
+    }
+    avant = etat;
+}
 static void son(void) {      /* le melangeur MMX de FMOD sort du silence dans le moteur web : on prend celui qui calcule en virgule flottante */
     HMODULE h = GetModuleHandleA("fmod.dll"); int (__stdcall *m)(int) = h ? (void *)GetProcAddress(h, "_FSOUND_SetMixer@4") : 0; if (m) m(5);
 }

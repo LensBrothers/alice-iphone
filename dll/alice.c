@@ -54,11 +54,12 @@ static u32 L = 640, H = 480, prochain = 2; static HANDLE tas; static HWND fen; s
 
 /* ---------- lots de rectangles : une seule commande pour plusieurs copies de la meme image ---------- */
 #define LOT 400
+#define BOUTON (*(volatile u32 *)0xa49f80)      /* mis a 1 par le jeu retouche pendant qu'il dessine ses boutons */
 static struct { short x, y, sx, sy, w, h; } lot[LOT]; static u32 nlot, lotId, lotMel;
 static void vide(void) { if (nlot) { u32 v[] = { QUADS, lotId, lotMel, nlot }; place(16 + nlot * 12); mots(4, v); octets(lot, nlot * 12); nlot = 0; } }
 static void rect(u32 id, u32 mel, int x, int y, int sx, int sy, int w, int h) {
     if (nlot == LOT || id != lotId || mel != lotMel) vide();
-    lotId = id; lotMel = mel; lot[nlot].x = x; lot[nlot].y = y; lot[nlot].sx = sx; lot[nlot].sy = sy; lot[nlot].w = w; lot[nlot].h = h; nlot++;
+    lotId = id; lotMel = mel; lot[nlot].x = x; lot[nlot].y = y; lot[nlot].sx = sx; lot[nlot].sy = sy; lot[nlot].w = w; lot[nlot].h = h | (BOUTON ? 0x4000 : 0); nlot++;
 }
 static u32 ligne[2048];
 #define RIEN16 0x0861
@@ -110,8 +111,8 @@ static void coller(void) {
     if (o.x || o.y || r.right != (int)L || r.bottom != (int)H) { SetWindowLongA(fen, GWL_STYLE, WS_POPUP | WS_VISIBLE); SetWindowPos(fen, HWND_TOP, 0, 0, L, H, SWP_SHOWWINDOW | SWP_FRAMECHANGED); }
 }
 static HRESULT montrer(void) {
-    static u32 image; int i = 0; vide(); CMD(PRESENT, ++image); P[0].w = W; if (image % 64 == 5) coller();
-    while (libre() < N - 60000 && i < 40) Sleep(i++ < 2 ? 0 : 1);        /* laisse la page dessiner */
+    static u32 image; vide(); CMD(PRESENT, ++image); P[0].w = W; if (image % 64 == 5) coller();
+    { static u32 vu; int i = 0; while (P[2].w == vu && i++ < 25) Sleep(1); vu = P[2].w; }        /* une image du jeu par image de l'ecran : ni trop vite, ni temps mort */
     return 0;
 }
 static u32 clair(u32 c) { u32 r = c >> 11 & 31, v = c >> 5 & 63, b = c & 31; return (r << 3 | r >> 2) << 16 | (v << 2 | v >> 4) << 8 | b << 3 | b >> 2; }

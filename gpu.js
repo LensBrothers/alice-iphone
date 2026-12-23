@@ -3,7 +3,7 @@
    mémoire ; on retrouve ces pages par leur en-tête, on lit les commandes et on les joue en WebGL. */
 const Gpu = (() => {
   const M = [0x43494c41, 0x3344335f, 0x4e415f38, 0x7e21554e], PAGES = 768, UTILE = 4064, N = PAGES * UTILE;
-  let pages = null, R = 0, g = null, L = 640, H = 480, prog, tampon, tex = new Map(), blanc, cible, images = 0, inconnus = new Set(), toile = null, u = {};
+  let ecrans = 0, pages = null, R = 0, g = null, L = 640, H = 480, prog, tampon, tex = new Map(), blanc, cible, images = 0, inconnus = new Set(), toile = null, u = {};
   function chercher() {
     const h = new Int32Array(Module.HEAPU8.buffer), t = new Uint32Array(PAGES); let n = 0;
     for (let p = 0; (p = h.indexOf(M[0], p)) >= 0; p++) if (h[p + 1] === M[1] && h[p + 2] === M[2] && h[p + 3] === M[3]) { const i = h[p + 4]; if (i >= 0 && i < PAGES && !t[i]) { t[i] = p * 4; n++; } }
@@ -38,7 +38,7 @@ const Gpu = (() => {
   const MEL = () => [0, g.ZERO, g.ONE, g.SRC_COLOR, g.ONE_MINUS_SRC_COLOR, g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.DST_ALPHA, g.ONE_MINUS_DST_ALPHA, g.DST_COLOR, g.ONE_MINUS_DST_COLOR, g.SRC_ALPHA_SATURATE];
   let mel = null;
   function dessiner(v, b) {
-    const [type, n, pas, fvf, id, mb, sb, db, , cop, , mag, adr] = v;
+    const [type, n, pas, fvf, id, mb, sb, db, at, cop, , mag, adr] = v;
     if (!(fvf & 4)) { inconnus.add("fvf " + fvf.toString(16)); return; }
     const t = tex.get(id); g.bindTexture(g.TEXTURE_2D, t ? t.t : blanc); if (t) { const e = (mag === 2) + "/" + (adr === 1 && t.p2); if (t.e !== e) { t.e = e; regler(mag === 2, adr === 1 && t.p2); } }
     g.uniform1i(u.m, !t || cop === 1 ? 0 : cop === 2 ? 2 : cop === 3 ? 3 : 4);
@@ -47,13 +47,16 @@ const Gpu = (() => {
     g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, pas, 0);
     if (fvf & 0x40) { g.enableVertexAttribArray(1); g.vertexAttribPointer(1, 4, g.UNSIGNED_BYTE, true, pas, o); o += 4; } else { g.disableVertexAttribArray(1); g.vertexAttrib4f(1, 1, 1, 1, 1); }
     if (fvf & 0xf00) { g.enableVertexAttribArray(2); g.vertexAttribPointer(2, 2, g.FLOAT, false, pas, o); } else { g.disableVertexAttribArray(2); g.vertexAttrib2f(2, 0, 0); }
-    g.drawArrays([0, g.POINTS, g.LINES, g.LINE_STRIP, g.TRIANGLES, g.TRIANGLE_STRIP, g.TRIANGLE_FAN][type], 0, n);
+    if (at & 0x10000) { g.enable(g.SCISSOR_TEST); g.scissor(0, 0, L, at >>> 20); }
+    g.drawArrays([0, g.POINTS, g.LINES, g.LINE_STRIP, g.TRIANGLES, g.TRIANGLE_STRIP, g.TRIANGLE_FAN][type], 0, n); if (at & 0x10000) g.disable(g.SCISSOR_TEST);
   }
   /* copies simples d'Alice 1 : beaucoup de rectangles d'une même image, dessinés d'un coup */
-  const lot = new Float32Array(400 * 24);
+  const lot = new Float32Array(400 * 24); let encours = [], boutons = [];
+  const surBouton = (x, y, m = 5) => { for (let i = 0; i < boutons.length; i += 4) if (x >= boutons[i] - m && y >= boutons[i + 1] - m && x < boutons[i + 2] + m && y < boutons[i + 3] + m) return true; return false; };
   function rects(id, m, r) {
     const t = tex.get(id); if (!t) return; let o = 0;
     for (let i = 0; i < r.length; i += 6) {
+      if (r[i + 5] & 0x4000) { r[i + 5] &= 0x3fff; encours.push(r[i], r[i + 1], r[i] + r[i + 4], r[i + 1] + r[i + 5]); }
       const x = r[i] - .5, y = r[i + 1] - .5, X = x + r[i + 4], Y = y + r[i + 5], a = r[i + 2] / t.w, b = r[i + 3] / t.h, A = (r[i + 2] + r[i + 4]) / t.w, B = (r[i + 3] + r[i + 5]) / t.h;
       for (const v of [x, y, a, b, X, y, A, b, x, Y, a, B, X, y, A, b, X, Y, A, B, x, Y, a, B]) lot[o++] = v;
     }
@@ -77,7 +80,7 @@ const Gpu = (() => {
       else if (c === 3) { const [id] = mots(1), t = tex.get(id); if (t) { g.deleteTexture(t.t); tex.delete(id); } }
       else if (c === 4) { const v = mots(14); dessiner(v, lire(v[13])); }
       else if (c === 5) { const [k] = mots(1); g.clearColor((k >> 16 & 255) / 255, (k >> 8 & 255) / 255, (k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); }
-      else if (c === 6) { mots(1); montrer(); }
+      else if (c === 6) { mots(1); montrer(); boutons = encours; encours = []; }
       else if (c === 8) { const [id, m, n] = mots(3); rects(id, m, new Int16Array(lire(n * 12).buffer)); }
       else if (c === 9) { const [k, x, y, w, h] = mots(5); g.enable(g.SCISSOR_TEST); g.scissor(x | 0, y | 0, Math.max(0, w | 0), Math.max(0, h | 0)); g.clearColor((k >> 16 & 255) / 255, (k >> 8 & 255) / 255, (k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); g.disable(g.SCISSOR_TEST); }
       else if (c === 10) {
@@ -90,6 +93,6 @@ const Gpu = (() => {
     }
     new DataView(Module.HEAPU8.buffer).setUint32(pages[0] + 20, R, true);
   }
-  function demarrer(c) { debut(c); const f = () => { vider(); }; setInterval(f, 4); const r = () => { vider(); requestAnimationFrame(r); }; r(); }
-  return { demarrer, get images() { return images; }, get infos() { return { pages: !!pages, R, images, tex: tex.size, inconnus: [...inconnus], err: g && g.getError() }; } };
+  function demarrer(c) { debut(c); const f = () => { vider(); }; setInterval(f, 4); const r = () => { vider(); if (pages) new DataView(Module.HEAPU8.buffer).setUint32(pages[2] + 24, ++ecrans, true); requestAnimationFrame(r); }; r(); }
+  return { demarrer, vider, surBouton, page: (i, o) => pages && new DataView(Module.HEAPU8.buffer).getUint32(pages[i] + o, true), get images() { return images; }, get infos() { return { pages: !!pages, R, images, tex: tex.size, inconnus: [...inconnus], err: g && g.getError() }; } };
 })();

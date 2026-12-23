@@ -73,7 +73,7 @@ const Sync = (() => {
     await garderAvant(j); await ecrire(j + ".partie", b); await ecrire(j + ".base", r.sha); await ecrire(j + ".date", r.date);
   }
   async function envoyer(j, sha) {
-    const b = await lire(j + ".partie"), s = await deposer(fichier(j), b, "iPhone", sha || undefined);
+    const b = await lire(j + ".partie"), s = await deposer(fichier(j), b, "iPhone" + (window.vitesse && vitesse() ? "\n\n" + vitesse() : ""), sha || undefined);
     await ecrire(j + ".base", s); return s;
   }
   /* L'autre version est toujours mise de côté dans conflits/ avant de trancher */
