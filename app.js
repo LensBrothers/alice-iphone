@@ -155,7 +155,7 @@ async function surveiller() {
   while (!fini) {
     await attendre(500); const s = signature();
     if (s !== vu && s === avant) {                       // l'écriture est finie
-      const p = lirePartie(); if (p) { vu = s; await Sync.enregistrer(cle, p); aEnvoyer = true; if (enJeu) temoin("Enregistré"); }
+      const p = lirePartie(); if (p) { vu = s; await Sync.enregistrer(cle, p); aEnvoyer = true; }
       if (jeuFerme()) return terminee();
     }
     avant = s;
@@ -178,7 +178,8 @@ $("bRejouer").onclick = () => location.reload();
 $("bTerminer").onclick = async () => {
   $("menu").hidden = true; bulle("J'enregistre ta partie…");
   if (!(await sauverMaintenant())) return bulle("Le jeu n'a pas répondu. Réessaie dans quelques secondes.", 5000);
-  await attendre(1200); bulle(""); await terminee();
+  await attendre(300); const p = lirePartie(); if (p) { await Sync.enregistrer(cle, p); aEnvoyer = true; }   // on relit nous-mêmes, sans attendre la surveillance
+  bulle(""); await terminee();
 };
 
 /* ---------- souris ---------- */
