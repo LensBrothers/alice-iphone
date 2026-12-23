@@ -13,13 +13,14 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icone.png">
 <link rel="icon" href="icone.png">
-<link rel="stylesheet" href="style.css?5">
+<link rel="stylesheet" href="style.css?6">
 </head>
 <body>
 <canvas id="fond" width="64" height="48" hidden></canvas>
 <div id="vue"><canvas id="canvas" width="640" height="480" oncontextmenu="return false"></canvas><canvas id="gpu" width="640" height="480" hidden></canvas></div>
 <div id="bords"></div><div id="doigts"></div>
 <div id="temoin" role="status"></div>
+<button id="bClavier" aria-label="Écrire au clavier" hidden>⌨&#xFE0E; Écrire</button><input id="saisie" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" maxlength="20" aria-label="Texte à écrire dans le jeu" hidden>
 <button id="bMenu" aria-label="Options" hidden>☰</button>
 <div id="menu" hidden>
   <button id="bTerminer" class="principal">Terminer</button>
@@ -34,7 +35,7 @@
   <progress id="barre" max="100" value="0" hidden></progress>
   <div id="jeux" hidden>
     <section><h2>Alice 1</h2><p id="etat-alice1"></p><button id="jouer-alice1" data-jeu="alice1" class="principal gros" hidden>Jouer</button><div class="choix" id="choix-alice1"></div></section>
-    <section><h2>Alice 2</h2><p id="etat-alice2">Bientôt.</p><button id="jouer-alice2" data-jeu="alice2" class="principal gros" hidden>Jouer</button><div class="choix" id="choix-alice2"></div></section>
+    <section><h2>Alice 2</h2><p id="etat-alice2"></p><button id="jouer-alice2" data-jeu="alice2" class="principal gros" hidden>Jouer</button><div class="choix" id="choix-alice2"></div></section>
   </div>
   <form id="cle" hidden>
     <label for="champCle">Clé de synchronisation</label>
@@ -62,9 +63,9 @@
   <p id="finTexte"></p>
   <button id="bRejouer" class="principal gros">Rejouer</button>
 </div></div>
-<script src="retouches.js?5"></script>
-<script src="sync.js?5"></script>
-<script src="gpu.js?5"></script>
-<script src="app.js?5"></script>
+<script src="retouches.js?6"></script>
+<script src="sync.js?6"></script>
+<script src="gpu.js?6"></script>
+<script src="app.js?6"></script>
 </body>
 </html>

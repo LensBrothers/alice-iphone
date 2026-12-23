@@ -148,12 +148,12 @@ int groupe __asm__("_groupe"); static int ax, ay;      /* groupe de boutons en c
 /* boite aux lettres avec la page : memes cases que pour Alice 1 */
 static u8 bouge[8192];
 static const u8 *decale(const u8 *q, u32 k) {
-    u32 i; if (!groupe || k * pas > sizeof bouge) return q; copie(bouge, q, k * pas);
+    u32 i; if (!groupe || groupe > 2 || k * pas > sizeof bouge) return q; copie(bouge, q, k * pas);
     for (i = 0; i < k; i++) { float *v = (float *)(bouge + i * pas); v[0] += (float)ax; v[1] += (float)ay; } return bouge;
 }
 static void entete(u32 type, u32 n, u32 p, u32 octs) {
-    u32 v[] = { DRAW, type, n, p, fvf, tex0 ? tex0->id : 0, rs[27], rs[19], rs[20], rs[15] | rs[24] << 8, ts[0][1], ts[0][4], ts[0][16], ts[0][13], octs };
-    if (groupe) v[9] |= 0x10000 | (H + ay) << 20;      /* rien sous le bas du groupe */
+    u32 v[] = { DRAW, type, n, p, fvf, tex0 ? tex0->id : 0, rs[27], rs[19], rs[20], (rs[15] & 1) | (rs[24] & 0xff) << 8, ts[0][1], ts[0][4], ts[0][16], ts[0][13], octs };
+    if (groupe == 3) v[9] |= 0x20000; else if (groupe == 1 || groupe == 2) v[9] |= 0x10000 | (H + ay) << 20;      /* rien sous le bas du groupe */
     place(sizeof v + octs); mots(sizeof v / 4, v);
 }
 static M(HRESULT) d_draw(T, u32 type, u32 deb, u32 n) { u32 k = sommets(type, n); if (!vb || !n) return 0; entete(type, k, pas, k * pas); octets(decale(vb->mem + deb * pas, k), k * pas); return 0; }
@@ -191,26 +191,38 @@ static M(HRESULT) i_df(T, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { return 0; 
 static void *vd3d[] = { F(d_qi), F(i_ref), F(i_ref), F(z2), F(i_ref), F(i_id), F(i_nb), F(i_enum), F(i_dmode), F(i_dt), F(i_df), F(i_dt), F(i_dt), F(i_caps), F(z2), F(i_create) };
 
 #define V(a) (*(volatile int *)(a))
-u32 retour __asm__("_retour");
-#define DESSIN(n, t, g) __attribute__((naked)) static void n(void) { __asm__("popl _retour\n movl $" #g ", _groupe\n movl $" #t ", %eax\n pushl %ecx\n call _regler\n popl %ecx\n movl $" #t ", %eax\n call *%eax\n movl $0, _groupe\n jmp *_retour"); }
-void regler(void) __asm__("_regler"); void regler(void) { ax = (int)BO[groupe == 2 ? 18 : 16] + (groupe == 2 ? LARGE - 664 : 0); ay = (int)BO[17]; }
+/* Le jeu accumule ses dessins avant de les envoyer : on vide ce qui attend a l'entree et a la sortie de chaque groupe.
+   groupes : 0 jardin, 1 boutons de gauche, 2 barre MODE, 3 fixe a l'ecran (texte, fenetres) */
+u32 pile[32] __asm__("_pile"); int prof __asm__("_prof"); static int gpile[32];
+#define VIDER() ((void (__thiscall *)(void *))0x434940)((void *)0x92da98)
+void entrer(int g) __asm__("_entrer"); void sortir(void) __asm__("_sortir");
+void entrer(int g) { gpile[prof & 31] = groupe; if (groupe) return; VIDER(); groupe = g; ax = (int)BO[g == 2 ? 18 : 16] + (g == 2 ? LARGE - 664 : 0); ay = (int)BO[17]; }
+void sortir(void) { int g = gpile[prof & 31]; if (g != groupe) { VIDER(); groupe = g; } }
+#define DESSIN(n, t, g) __attribute__((naked)) static void n(void) { __asm__("movl _prof, %eax\n popl _pile(,%eax,4)\n incl _prof\n pushl %ecx\n pushl $" #g "\n call _entrer\n addl $4, %esp\n popl %ecx\n movl $" #t ", %eax\n call *%eax\n pushl %eax\n call _sortir\n popl %eax\n decl _prof\n pushl $0\n pushl %ecx\n movl _prof, %ecx\n movl _pile(,%ecx,4), %ecx\n movl %ecx, 4(%esp)\n popl %ecx\n ret"); }
 DESSIN(g280, 0x43f280, 1) DESSIN(g2d0, 0x43f2d0, 1) DESSIN(g160, 0x43f160, 1) DESSIN(g340, 0x43d340, 1) DESSIN(d280, 0x43f280, 2) DESSIN(d160, 0x43f160, 2)
+DESSIN(f280, 0x43f280, 3) DESSIN(f2d0, 0x43f2d0, 3) DESSIN(f340, 0x43d340, 3) DESSIN(fa, 0x4161a0, 3) DESSIN(fb, 0x413ab0, 5)      /* bulles : elles suivent leur personnage, donc le jardin */
+ DESSIN(fc, 0x41ff50, 3) DESSIN(fd, 0x4264d0, 3) DESSIN(fe, 0x427400, 5)
 /* zones a toucher : on deplace le rectangle verifie par le jeu */
 #define ZONE(n, t, c, plus) __attribute__((naked)) static void n(void) { __asm__("movl _BO+" #c ", %eax\n addl $" #plus ", %eax\n addl %eax, 4(%esp)\n movl _BO+68, %eax\n addl %eax, 8(%esp)\n movl $" #t ", %eax\n jmp *%eax"); }
 ZONE(zg, 0x42ed60, 64, 0) ZONE(zd, 0x42ed60, 72, 360) ZONE(zh, 0x42e080, 64, 0)
-static int bon;
+static int bon; static float limite = LARGE;      /* largeur utile : celle de l'ecran, ou de la carte si elle est plus petite */
 static void octet(u32 a, u8 v, u8 n) { if (*(u8 *)a == v) *(u8 *)a = n; }
 static void mot(u32 a, u32 v, u32 n) { if (*(u32 *)a == v) *(u32 *)a = n; }
 static void appel(u32 a, u32 t, void *f) { if (*(u8 *)a == 0xe8 && a + 5 + *(int *)(a + 1) == t) *(int *)(a + 1) = (int)f - (int)a - 5; else bon = 0; }
 static void adapter(void) {
     static const u32 G280[] = { 0x42d0cc, 0x42d144, 0x42d353, 0x42d3a2, 0x42d4db, 0x42d4f8, 0x42d682, 0x42d6c5, 0x42d793 }, G160[] = { 0x42d1fb, 0x42d277, 0x42d652, 0x42d89f }, G2D0[] = { 0x42d29a, 0x42d327, 0x42d3c7, 0x42d40e, 0x42d454, 0x42d750, 0x42d819 }, G340[] = { 0x42d2ea, 0x42d4a1, 0x42d736, 0x42d7ff, 0x42d900 };
     static const u32 ZG[] = { 0x42bd79, 0x42bd95, 0x42bde7, 0x42be19, 0x42c0c5, 0x42c142, 0x42c171, 0x42c355 };
-    DWORD d; u32 i; P[1].w = V(0x95ef04); P[1].r = V(0x9652e8); if (V(0x95ef04) != 640 || V(0x9652e8) != 480) return;      /* autre version du jeu : on ne touche a rien */
+    DWORD d; u32 i; if (V(0x95ef04) != 640 || V(0x9652e8) != 480) return;      /* autre version du jeu : on ne touche a rien */
     VirtualProtect((void *)0x401000, 0x4a000, PAGE_EXECUTE_READWRITE, &d); bon = 1;
     for (i = 0; i < 9; i++) appel(G280[i], 0x43f280, g280); for (i = 0; i < 4; i++) appel(G160[i], 0x43f160, g160); for (i = 0; i < 7; i++) appel(G2D0[i], 0x43f2d0, g2d0); for (i = 0; i < 5; i++) appel(G340[i], 0x43d340, g340);
     appel(0x42d917, 0x43f280, d280); appel(0x42d935, 0x43f280, d280); appel(0x42d961, 0x43f280, d280); appel(0x42d9c7, 0x43f160, d160);
     for (i = 0; i < 8; i++) appel(ZG[i], 0x42ed60, zg); appel(0x42c088, 0x42e080, zh); appel(0x42c4db, 0x42ed60, zd); appel(0x42c510, 0x42ed60, zd);
-    V(0x95ef04) = LARGE; mot(0x41de87, 639, LARGE - 1); mot(0x41dec3, 630, LARGE - 10); octet(0x41e003, 0xec, 0xe0); octet(0x40c89d, 0xec, 0xe0); mot(0x4076d0, 640, LARGE);
+    {   /* tous les autres appels fixes a l'ecran */
+        static const struct { u32 t; void (*f)(void); } X[] = { { 0x43f280, f280 }, { 0x43f2d0, f2d0 }, { 0x43d340, f340 } }; u8 *p;
+        for (p = (u8 *)0x401000; p < (u8 *)0x449000; p++) if (*p == 0xe8) { u32 t = (u32)p + 5 + *(u32 *)(p + 1); if (t - 0x43d340 <= 0x43f2d0 - 0x43d340) for (i = 0; i < 3; i++) if (t == X[i].t) *(int *)(p + 1) = (int)X[i].f - (int)p - 5; }
+    }
+    appel(0x42db70, 0x4161a0, fa); appel(0x42db6b, 0x413ab0, fb); appel(0x42db84, 0x41ff50, fc); appel(0x42db89, 0x4264d0, fd); appel(0x42db8e, 0x427400, fe);
+    V(0x95ef04) = LARGE; mot(0x41de87, 639, LARGE - 1); mot(0x41dec3, 630, LARGE - 10); octet(0x41e003, 0xec, 0xe0); octet(0x40c89d, 0xec, 0xe0); mot(0x4076d0, 640, LARGE); mot(0x41e02b, 0x44b38c, (u32)&limite); if (*(u8 *)0x401e0c == 0xe8) { u8 *q = (u8 *)0x401e0c; for (i = 0; i < 5; i++) q[i] = 0x90; }      /* fleche de souris : inutile au doigt */
     { static const u32 k = 0x5a17c3e9; volatile u32 a = 0x43494c41 ^ k, b = 0x4f425f45 ^ k, c = 0x3145545f ^ k, e = 0x5a5a7e21 ^ k; BO[0] = a ^ k; BO[1] = b ^ k; BO[2] = c ^ k; BO[3] = e ^ k; }
     BO[20] = bon;
 }
@@ -218,7 +230,8 @@ static void adapter(void) {
 static void chaqueImage(void) {
     static u32 t0; static int avant = -1; int dedans = V(0x928dc4) == 0 && V(0x929a50) != 0, etat = dedans ? 0 : V(0x928dc4) ? V(0x928dc4) : 99; u32 t; if (!BO[0]) return;
     if (BO[6] == 1) { V(0x966294) = BO[7]; V(0x966298) = BO[8]; BO[6] = 0; }
-    BO[9] = V(0x966294); BO[10] = V(0x966298); BO[4] = etat; BO[5] = V(0x929a50); t = GetTickCount();
+    { u8 *c = *(u8 **)0x44db98; if (c) { BO[21] = c[0x25] * 32; BO[22] = c[0x26] * 32; limite = BO[21] < LARGE ? BO[21] : LARGE; } }
+    BO[9] = V(0x966294); BO[10] = V(0x966298); BO[4] = etat; BO[5] = V(0x929a50); BO[23] = V(0x92b740); t = GetTickCount();
     if (dedans && avant != 0) t0 = t;
     if (BO[11] == 1 || (dedans && t - t0 > 10000)) {
         t0 = t; BO[11] = 0; if (dedans) ((void (*)(int))0x418dd0)(V(0x929a58)); ((void (*)(int))0x417e60)(0); BO[12]++;
@@ -228,7 +241,8 @@ static void chaqueImage(void) {
 static void son(void) {      /* le melangeur MMX de FMOD sort du silence dans le moteur web : on prend celui qui calcule en virgule flottante */
     HMODULE h = GetModuleHandleA("fmod.dll"); int (__stdcall *m)(int) = h ? (void *)GetProcAddress(h, "_FSOUND_SetMixer@4") : 0; if (m) m(5);
 }
-__declspec(dllexport) void *__stdcall Direct3DCreate8(u32 v) {son(); 
+__declspec(dllexport) void *__stdcall Direct3DCreate8(u32 v) {
+    son(); init(); adapter();
     tas = GetProcessHeap(); L = GetSystemMetrics(0); H = GetSystemMetrics(1); d3d[0] = vd3d; return d3d;
 }
 BOOL WINAPI DllMainCRTStartup(HINSTANCE h, DWORD r, LPVOID p) { return TRUE; }

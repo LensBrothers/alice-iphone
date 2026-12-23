@@ -5,10 +5,9 @@ const $ = id => document.getElementById(id), attendre = ms => new Promise(r => s
 const JEUX = {
   alice1: { nom: "Alice Greenfingers", exe: "AliceGreenfingers.exe", LJ: 1040, HJ: 480, carte: [1280, 960], jardin: 2, gpu: "alice.dll", rentre: true, tenu: lire => lire(92) === -1,
     fichiers: ["resume.bin", "settings.bin"], temoin: "resume.bin", taille: 1017040 },
-  alice2: { nom: "Alice Greenfingers 2", exe: "AliceGreenfingers2.exe", LJ: 1024, HJ: 480, carte: [1280, 960], jardin: 0, gpu: "d3d8.dll", rentre: true,
+  alice2: { nom: "Alice Greenfingers 2", exe: "AliceGreenfingers2.exe", LJ: 1024, HJ: 480, carte: [1280, 960], jardin: 0, gpu: "d3d8.dll", rentre: true, carteLue: true, tenu: lire => lire(92) !== 0,
     fichiers: ["settings.bin", "resume.000", "resume.001", "resume.002", "resume.003", "resume.004", "resume.005", "resume.006"], temoin: "settings.bin" },
 };
-if (location.hostname !== "127.0.0.1") delete JEUX.alice2;   // pas encore prêt
 let J = null, cle = "", zip = null, enJeu = false, fini = false, LJ = 1040, HJ = 480;
 
 /* partie.bin : une ligne JSON [[nom, taille], …], puis le contenu des fichiers à la suite */
@@ -195,7 +194,7 @@ async function fermeture() {
 }
 document.addEventListener("visibilitychange", fermeture);
 async function terminee() {
-  enJeu = false; fini = true; for (const i of ["bMenu", "menu", "bulle"]) $(i).hidden = true; $("fin").hidden = false; $("finTexte").textContent = "Je l'envoie à l'ordi…";
+  enJeu = false; fini = true; for (const i of ["bMenu", "bClavier", "menu", "bulle"]) $(i).hidden = true; $("fin").hidden = false; $("finTexte").textContent = "Je l'envoie à l'ordi…";
   if (envoi) await envoi; const r = await envoyer();
   $("finTitre").textContent = r === "attente" ? "Partie enregistrée sur le téléphone" : "Partie enregistrée";
   $("finTexte").textContent = { envoye: "Elle est en ligne. L'ordi va la prendre à la prochaine ouverture.", pareil: "Tout est déjà en ligne.", attente: "Pas d'Internet pour l'instant. Ouvre Alice plus tard et elle partira toute seule.", conflit: "L'ordi a avancé pendant ce temps-là. À la prochaine ouverture, je te demande laquelle garder." }[r];
@@ -222,14 +221,16 @@ function disposer() {
   W = innerWidth; H = innerHeight;
   /* jardin : remplit l'écran. menus du jeu : dessinés sur 640 de large, donc centrés sur un fond flou. */
   base = large ? (W > H ? Math.max(W / LJ, H / HJ) : Math.min(H / HJ, W / 420)) : Math.min(W / 640, H / 480);
-  const w = (large ? LJ : 640) * base, h = HJ * base; $("fond").hidden = large; vx = large && w > W ? 0 : (W - w) / 2; vy = h <= H ? (H - h) / 2 : H - h;
+  const w = (large ? LJ : 640) * base, h = HJ * base; $("fond").hidden = large; $("bClavier").hidden = large || !enJeu; vx = large && w > W ? 0 : (W - w) / 2; vy = h <= H ? (H - h) / 2 : H - h;
   const v = $("vue").style; v.transform = `translate(${vx}px,${vy}px) scale(${base})`; v.clipPath = large ? "none" : `inset(0 ${LJ - 640}px 0 0)`; if (J && J.gpu) Gpu.resolution(base * devicePixelRatio); placer();
 }
 /* le zoom ne touche que le jardin, dessiné par la puce graphique à la vraie résolution */
-function placer() { ox = Math.min(0, Math.max(LJ * (1 - z), ox)); oy = Math.min(0, Math.max(HJ * (1 - z), oy)); if (large) Gpu.monde(z, ox, oy); else Gpu.monde(1, 0, 0); }
+const zmin = () => J && large ? Math.max(1, LJ / J.carte[0], HJ / J.carte[1]) : 1;      // une petite carte est agrandie pour remplir l'écran
+function placer() { z = Math.max(z, zmin()); ox = Math.min(0, Math.max(LJ - Math.min(LJ, J ? J.carte[0] : LJ) * z, ox)); oy = Math.min(0, Math.max(HJ * (1 - z), oy)); if (large) Gpu.monde(z, ox, oy); else Gpu.monde(1, 0, 0); Gpu.centrer(large ? Math.round((LJ - 640) / 2) : 0); }
 function suivre() {
   let n = 0; const f = fini ? 0 : setInterval(() => {
     if (fini) return clearInterval(f); if (boite() && J.rentre) rentrer(); const g = ecranJeu() === J.jardin;
+    if (g && J.carteLue && B && lireB(84) > 0 && (lireB(84) !== J.carte[0] || lireB(88) !== J.carte[1])) { J.carte = [lireB(84), lireB(88)]; placer(); }
     if (g !== large) { large = g; if (g) { ox = LJ * (1 - z) / 2; oy = HJ * (1 - z) / 2; } arreter(); disposer(); }
     if (!large && n++ % 5 === 0) { const c = $("fond"); gc.call(c, "2d").drawImage(toile, 0, 0, toile.width * 640 / LJ, toile.height, 0, 0, c.width, c.height); }
   }, 100);
@@ -244,7 +245,7 @@ const fixerZoom = () => localStorage.setItem("alice.zoom", z.toFixed(2));
 const D = $("doigts"), SEUIL = 11, attrape = 46; let un = null, deux = null, elan = 0, cam = null;
 const versToile = (x, y) => [Math.max(0, Math.min((large ? LJ : 640) - 1, (x - vx) / base)), Math.max(0, Math.min(HJ - 1, (y - vy) / base))];
 const versJardin = (x, y) => { const [a, b] = versToile(x, y); return [(a - ox) / z, (b - oy) / z]; };
-const versJeu = (x, y) => { const [a, b] = versToile(x, y); return large && !Gpu.surFixe(a, b) ? [(a - ox) / z, (b - oy) / z] : [a, b]; };
+const versJeu = (x, y) => { const [a, b] = versToile(x, y); return large ? Gpu.versFixe(a, b) || [(a - ox) / z, (b - oy) / z] : [a, b]; };
 const pos = t => versJeu(t.clientX, t.clientY);
 const paire = l => ({ x: (l[0].clientX + l[1].clientX) / 2, y: (l[0].clientY + l[1].clientY) / 2, d: Math.hypot(l[0].clientX - l[1].clientX, l[0].clientY - l[1].clientY) });
 const borne = (v, m) => Math.max(0, Math.min(m, v));
@@ -253,7 +254,7 @@ const surBouton = (x, y) => large && J.gpu && Gpu.surBouton(x, y);
 /* Le jardin suit le doigt tout de suite à l'écran ; la caméra du jeu le rattrape à son rythme. */
 function glisser(mx, my) {                                 // en points d'écran
   mx /= base; my /= base; const a = ox, b = oy; ox += mx; oy += my; placer();
-  if (!cam) return; const n = [borne(cam[0] - (mx - (ox - a)) / z, J.carte[0] - LJ), borne(cam[1] - (my - (oy - b)) / z, J.carte[1] - HJ)];
+  if (!cam) return; const n = [borne(cam[0] - (mx - (ox - a)) / z, Math.max(0, J.carte[0] - LJ)), borne(cam[1] - (my - (oy - b)) / z, Math.max(0, J.carte[1] - HJ))];
   if (n[0] !== cam[0] || n[1] !== cam[1]) { cam = n; bouger(cam[0], cam[1]); Gpu.camera(cam); }
 }
 function saisir() { if (!cam && boite()) { cam = camera().map(Math.floor); Gpu.camera(cam); } }
@@ -282,7 +283,7 @@ D.addEventListener("touchstart", ev => {
   }
   const t = ev.touches[0], [x, y] = pos(t), [tx, ty] = versToile(t.clientX, t.clientY);
   un = { X: t.clientX, Y: t.clientY, x, y, mode: "", lx: t.clientX, ly: t.clientY, v: [0, 0], t: performance.now(), bouton: surBouton(tx, ty), porte: tient() }; if (large) zones(z < 1.01 && !un.porte || un.bouton);
-  if (!large) { souris("mousemove", x, y); un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; souris("mousedown", un.x, un.y); } }, 60); return; }
+  if (!large) { souris("mousemove", x, y); un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; un.bas = performance.now(); souris("mousedown", un.x, un.y); } }, 60); return; }
   if (un.bouton || un.porte) souris("mousemove", x, y);
   if (!un.bouton && !un.porte) un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; souris("mousemove", un.x, un.y); setTimeout(() => souris("mousedown", un ? un.x : sx, un ? un.y : sy), 34); } }, 550);   // appui long : vrai glisser de souris
 }, { passive: false });
@@ -290,7 +291,7 @@ D.addEventListener("touchmove", ev => {
   ev.preventDefault();
   if (ev.touches.length >= 2 && deux) {
     const p = paire(ev.touches); if (!deux.mode) { if (Math.abs(p.d - deux.d0) > 10 || Math.hypot(p.x - deux.x0, p.y - deux.y0) > 8) { deux.mode = "zoom"; deux.d = p.d; deux.x = p.x; deux.y = p.y; } return; }
-    const n = Math.min(3, Math.max(1, z * p.d / deux.d)), k = n / z, [a, b] = [(deux.x - vx) / base, (deux.y - vy) / base]; ox = a - (a - ox) * k; oy = b - (b - oy) * k; z = n; glisser(p.x - deux.x, p.y - deux.y); deux.x = p.x; deux.y = p.y; deux.d = p.d; return;
+    const n = Math.min(3, Math.max(zmin(), z * p.d / deux.d)), k = n / z, [a, b] = [(deux.x - vx) / base, (deux.y - vy) / base]; ox = a - (a - ox) * k; oy = b - (b - oy) * k; z = n; glisser(p.x - deux.x, p.y - deux.y); deux.x = p.x; deux.y = p.y; deux.d = p.d; return;
   }
   if (!un || ev.touches.length !== 1) return; const t = ev.touches[0], X = t.clientX, Y = t.clientY, loin = Math.hypot(X - un.X, Y - un.Y);
   if (!un.mode && loin > (large ? SEUIL : 6)) {
@@ -314,7 +315,7 @@ function leve(ev) {
   ev.preventDefault();
   if (deux) { if (ev.touches.length >= 2) return; if (deux.mode === "zoom") { fixerZoom(); deux.mode = "fini"; } if (ev.touches.length === 0) deux = null; return; }
   const u = un; un = null; if (!u) return; clearTimeout(u.m); if (ev.type === "touchcancel") { if (u.mode === "souris") souris("mouseup", sx, sy); return; }
-  if (u.mode === "souris") { souris("mouseup", u.x, u.y); return; }
+  if (u.mode === "souris") { setTimeout(() => souris("mouseup", u.x, u.y), Math.max(0, 90 - (performance.now() - (u.bas || 0)))); return; }   // assez long pour que le jeu voie le clic
   if (u.mode === "glisse") { if (performance.now() - u.t < 70) commencerElan(u.v); return; }
   if (u.mode === "porte") return deposer(u.lx, u.ly);
   if (u.mode === "prend") { u.fin = [u.lx, u.ly]; return; }
@@ -322,11 +323,23 @@ function leve(ev) {
 }
 D.addEventListener("touchend", leve, { passive: false }); D.addEventListener("touchcancel", leve, { passive: false });
 
+/* ---------- clavier, pour écrire le nom du joueur dans les menus du jeu ---------- */
+function touche(k) {
+  const n = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Backspace: 8, Enter: 13 }[k], code = k.length > 1 ? k : /[a-z]/i.test(k) ? "Key" + k.toUpperCase() : /\d/.test(k) ? "Digit" + k : k === " " ? "Space" : "";
+  const ev = (t, c) => { const e = new KeyboardEvent(t, { key: k, code, bubbles: true, cancelable: true }); for (const p of ["keyCode", "which", "charCode"]) Object.defineProperty(e, p, { value: p === "charCode" && t !== "keypress" ? 0 : c }); e.duJeu = true; document.body.dispatchEvent(e); };
+  ev("keydown", n); if (k.length === 1) ev("keypress", k.charCodeAt(0)); setTimeout(() => ev("keyup", n), 70);
+}
+const file = []; let ecrit = false; function taper(k) { file.push(k); if (ecrit) return; ecrit = true; const f = () => { if (!file.length) { ecrit = false; return; } touche(file.shift()); setTimeout(f, 150); }; f(); }
+$("bClavier").onclick = () => { const s = $("saisie"); s.hidden = false; s.value = ""; s.dataset.av = ""; s.focus(); };
+$("saisie").oninput = e => { const s = e.target, a = s.dataset.av, v = s.value.normalize("NFD").replace(/[^ -~]/g, ""); let i = 0; while (i < a.length && i < v.length && a[i] === v[i]) i++; for (let n = a.length; n > i; n--) taper("Backspace"); for (const c of v.slice(i)) taper(c); s.dataset.av = v; };
+$("saisie").onblur = () => { $("saisie").hidden = true; };
+for (const t of ["keydown", "keypress", "keyup"]) $("saisie").addEventListener(t, e => { e.stopPropagation(); if (t === "keydown" && e.key === "Enter") $("saisie").blur(); });
+
 /* ---------- boutons ---------- */
 function bulle(t, ms) { $("bulle").textContent = t; $("bulle").hidden = !t; if (ms) setTimeout(() => { if ($("bulle").textContent === t) $("bulle").hidden = true; }, ms); }
 let mt = 0; function temoin(t) { const e = $("temoin"); e.textContent = "✓ " + t; e.classList.add("vu"); clearTimeout(mt); mt = setTimeout(() => e.classList.remove("vu"), 1600); }
-$("bMenu").onclick = () => { $("menu").hidden = !$("menu").hidden; $("bVue").textContent = z > 1.05 ? "Vue complète" : "Zoom"; };
-$("bVue").onclick = () => { $("menu").hidden = true; if (!large) return; const k = (z > 1.05 ? 1 : 1.6) / z; z *= k; ox = LJ / 2 - (LJ / 2 - ox) * k; oy = HJ / 2 - (HJ / 2 - oy) * k; fixerZoom(); placer(); };
+$("bMenu").onclick = () => { $("menu").hidden = !$("menu").hidden; $("bVue").textContent = z > zmin() + .05 ? "Vue complète" : "Zoom"; };
+$("bVue").onclick = () => { $("menu").hidden = true; if (!large) return; const k = (z > zmin() + .05 ? zmin() : zmin() * 1.6) / z; z *= k; ox = LJ / 2 - (LJ / 2 - ox) * k; oy = HJ / 2 - (HJ / 2 - oy) * k; fixerZoom(); placer(); };
 $("bAide").onclick = () => { $("menu").hidden = true; $("aide").hidden = false; };
 document.querySelectorAll("[data-ferme]").forEach(b => b.onclick = () => { $(b.dataset.ferme).hidden = true; });
 document.querySelectorAll("[data-jeu]").forEach(b => b.onclick = () => jouer(b.dataset.jeu));

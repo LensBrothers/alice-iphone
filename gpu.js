@@ -6,7 +6,7 @@ const Gpu = (() => {
   const M = [0x43494c41, 0x3344335f, 0x4e415f38, 0x7e21554e], PAGES = 768, UTILE = 4064, N = PAGES * UTILE;
   let ecrans = 0, pages = null, R = 0, g = null, L = 640, H = 480, prog, tampon, tex = new Map(), blanc, images = 0, inconnus = new Set(), toile = null, u = {}, sale = true;
   /* vue du jardin : agrandissement z, décalage (ox, oy) en points du jeu, caméra voulue (ou null) */
-  let z = 1, ox = 0, oy = 0, voulue = null, dpr = 1;
+  let z = 1, ox = 0, oy = 0, voulue = null, dpr = 1, cote = 0;      // cote : les fenêtres du jeu, prévues pour 640 de large, sont recentrées
   let scene = [], som = new Float32Array(1 << 18), ns = 0, boutons = [], fixes = [];                              // en construction
   let vue = { items: [], cam: [0, 0], boutons: [], fixes: [] };                                                  // dernière image complète
   function chercher() {
@@ -43,8 +43,8 @@ const Gpu = (() => {
   function rects(id, m, r) {                               // copies simples d'Alice 1 : beaucoup de rectangles d'une même image
     const t = tex.get(id); if (!t) return; place(r.length * 4); let it = null;
     for (let i = 0; i < r.length; i += 6) {
-      const f = r[i + 5], fixe = !!(f & 0x6000), h = f & 0x1fff, x = r[i], y = r[i + 1], X = x + r[i + 4], Y = y + h, a = r[i + 2] / t.w, b = r[i + 3] / t.h, A = (r[i + 2] + r[i + 4]) / t.w, B = (r[i + 3] + h) / t.h;
-      if (f & 0x4000) boutons.push(x, y, X, Y); if (fixe) fixes.push(x, y, X, Y);
+      const f = r[i + 5], fixe = f & 0x4000 ? 2 : f & 0x2000 ? 1 : 0, h = f & 0x1fff, x = r[i], y = r[i + 1], X = x + r[i + 4], Y = y + h, a = r[i + 2] / t.w, b = r[i + 3] / t.h, A = (r[i + 2] + r[i + 4]) / t.w, B = (r[i + 3] + h) / t.h;
+      if (fixe) (fixe === 2 ? boutons : fixes).push(x, y, X, Y);
       if (!it || it.fixe !== fixe) { const d = scene[scene.length - 1]; if (d && d.c === 8 && d.id === id && d.m === m && d.fixe === fixe && d.t === t) it = d; else scene.push(it = { c: 8, id, t, m, fixe, o: ns, n: 0 }); }
       som[ns] = x; som[ns + 1] = y; som[ns + 2] = a; som[ns + 3] = b; som[ns + 4] = X; som[ns + 5] = y; som[ns + 6] = A; som[ns + 7] = b; som[ns + 8] = x; som[ns + 9] = Y; som[ns + 10] = a; som[ns + 11] = B;
       som[ns + 12] = X; som[ns + 13] = y; som[ns + 14] = A; som[ns + 15] = b; som[ns + 16] = X; som[ns + 17] = Y; som[ns + 18] = A; som[ns + 19] = B; som[ns + 20] = x; som[ns + 21] = Y; som[ns + 22] = a; som[ns + 23] = B;
@@ -53,9 +53,10 @@ const Gpu = (() => {
   }
   function polygone(v, b) {                                // dessins d'Alice 2, sommets Direct3D
     if (!(v[3] & 4)) { inconnus.add("fvf " + v[3].toString(16)); return; }
-    const f = new Float32Array(b.buffer, 0, b.length >> 2), at = v[8], fixe = !!(at & 0x20000); place(f.length);
-    if (at & 0x30000) { let x = 1e9, y = 1e9, X = -1e9, Y = -1e9; for (let i = 0; i < v[1]; i++) { const k = i * v[2] / 4; x = Math.min(x, f[k]); X = Math.max(X, f[k]); y = Math.min(y, f[k + 1]); Y = Math.max(Y, f[k + 1]); } if (at & 0x10000) boutons.push(x, y, X, Y); fixes.push(x, y, X, Y); }
-    som.set(f, ns); scene.push({ c: 4, v, t: tex.get(v[4]), fixe, o: ns, n: v[1] }); ns += f.length;
+    const f = new Float32Array(b.buffer, 0, b.length >> 2), at = v[8], fixe = at & 0x10000 ? 2 : at & 0x20000 ? 1 : 0; place(f.length);
+    if (at & 0x30000) { let x = 1e9, y = 1e9, X = -1e9, Y = -1e9; for (let i = 0; i < v[1]; i++) { const k = i * v[2] / 4; x = Math.min(x, f[k]); X = Math.max(X, f[k]); y = Math.min(y, f[k + 1]); Y = Math.max(Y, f[k + 1]); } (fixe === 2 ? boutons : fixes).push(x, y, X, Y); }
+    let rep = false; if (v[3] & 0xf00) { const a = 4 + (v[3] & 0x40 ? 1 : 0), p = v[2] / 4; for (let i = 0; i < v[1] && !rep; i++) { const x = f[i * p + a], y = f[i * p + a + 1]; rep = x < -.01 || y < -.01 || x > 1.01 || y > 1.01; } }
+    som.set(f, ns); scene.push({ c: 4, v, rep, t: tex.get(v[4]), fixe, o: ns, n: v[1] }); ns += f.length;
   }
   /* texture de passage d'Alice 1 (texte, silhouettes) : une copie par usage, sinon elle changerait sous la scène */
   let passage = [];
@@ -72,17 +73,18 @@ const Gpu = (() => {
     if (!sale && cle === av) return; av = cle; sale = false; const q = toile.width / L;
     if (!charge) { g.bufferData(g.ARRAY_BUFFER, vue.som || som, g.DYNAMIC_DRAW); charge = true; }
     g.disable(g.SCISSOR_TEST); g.viewport(0, 0, toile.width, toile.height); g.uniform2f(u.d, L, H); g.clearColor(.21, .36, .13, 1); g.clear(g.COLOR_BUFFER_BIT); g.enableVertexAttribArray(0);
-    let fx = null; const monde = [dx * z + ox, dy * z + oy, z]; let prem = true;
+    let fx = null, fc = 0; const monde = [dx * z + ox, dy * z + oy, z]; let prem = true;
     for (const i of vue.items) {
+      if (i.n === 0) continue;
       if (i.c === 5) { g.clearColor((i.k >> 16 & 255) / 255, (i.k >> 8 & 255) / 255, (i.k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); continue; }
-      if (i.c === 9) { g.enable(g.SCISSOR_TEST); g.scissor(i.x * q, (H - i.y - i.h) * q, Math.max(0, i.w * q), Math.max(0, i.h * q)); g.clearColor((i.k >> 16 & 255) / 255, (i.k >> 8 & 255) / 255, (i.k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); g.disable(g.SCISSOR_TEST); continue; }
-      if (fx !== i.fixe) { fx = i.fixe; const w = fx ? [0, 0, 1] : monde; g.uniform4f(u.w, w[0], w[1], w[2], q); }
+      if (i.c === 9) { g.enable(g.SCISSOR_TEST); g.scissor((i.x + cote) * q, (H - i.y - i.h) * q, Math.max(0, i.w * q), Math.max(0, i.h * q)); g.clearColor((i.k >> 16 & 255) / 255, (i.k >> 8 & 255) / 255, (i.k & 255) / 255, 1); g.clear(g.COLOR_BUFFER_BIT); g.disable(g.SCISSOR_TEST); continue; }
+      if (fx !== i.fixe || i.c !== fc) { fx = i.fixe; fc = i.c; const w = fx === 1 ? [cote, 0, 1] : fx ? [0, 0, 1] : monde, m = fc === 4 ? .5 * w[2] : 0; g.uniform4f(u.w, w[0] + m, w[1] + m, w[2], q); }   // Direct3D 8 décale d'un demi-point
       if (i.c === 8) {
         g.bindTexture(g.TEXTURE_2D, i.t.t); g.uniform1i(u.m, i.m ? 2 : 7); if (i.m) { g.enable(g.BLEND); g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA); } else g.disable(g.BLEND);
         g.vertexAttribPointer(0, 2, g.FLOAT, false, 16, i.o * 4); g.disableVertexAttribArray(1); g.vertexAttrib4f(1, 1, 1, 1, 1); g.enableVertexAttribArray(2); g.vertexAttribPointer(2, 2, g.FLOAT, false, 16, i.o * 4 + 8); g.drawArrays(g.TRIANGLES, 0, i.n); continue;
       }
       const [type, , pas, fvf, , mb, sb, db, at, cop, , mag, adr] = i.v, t = i.t; g.bindTexture(g.TEXTURE_2D, t ? t.t : blanc);
-      if (t) { const e = (mag === 2) + "/" + (adr === 1 && t.p2); if (t.e !== e) { t.e = e; regler(mag === 2, adr === 1 && t.p2); } }
+      if (t) { const w = adr === 1 && t.p2 && i.rep, e = (mag === 2) + "/" + w; if (t.e !== e) { t.e = e; regler(mag === 2, w); } }
       g.uniform1i(u.m, !t || cop === 1 ? 0 : cop === 2 ? 2 : cop === 3 ? 3 : 4); if (mb) { g.enable(g.BLEND); mel = mel || MEL(); g.blendFunc(mel[sb] ?? g.ONE, mel[db] ?? g.ZERO); } else g.disable(g.BLEND);
       const o = i.o * 4; let k = 16; g.vertexAttribPointer(0, 2, g.FLOAT, false, pas, o);
       if (fvf & 0x40) { g.enableVertexAttribArray(1); g.vertexAttribPointer(1, 4, g.UNSIGNED_BYTE, true, pas, o + k); k += 4; } else { g.disableVertexAttribArray(1); g.vertexAttrib4f(1, 1, 1, 1, 1); }
@@ -125,8 +127,8 @@ const Gpu = (() => {
   }
   const dans = (l, x, y, m) => { for (let i = 0; i < l.length; i += 4) if (x >= l[i] - m && y >= l[i + 1] - m && x < l[i + 2] + m && y < l[i + 3] + m) return true; return false; };
   return {
-    demarrer, vider, resolution, surBouton: (x, y, m = 5) => dans(vue.boutons, x, y, m), surFixe: (x, y) => dans(vue.fixes, x, y, 2),
+    demarrer, vider, resolution, surBouton: (x, y, m = 5) => dans(vue.boutons, x, y, m), versFixe: (x, y) => dans(vue.boutons, x, y, 2) ? [x, y] : dans(vue.fixes, x - cote, y, 2) ? [x - cote, y] : null, centrer(v) { if (v !== cote) { cote = v; sale = true; } },
     monde(a, b, c) { z = a; ox = b; oy = c; }, camera(c) { voulue = c; }, set avant(f) { avant = f; }, set rendu(f) { rendu = f; },
-    get camVue() { return vue.cam; }, get images() { return images; }, get infos() { return { pages: !!pages, R, images, tex: tex.size, inconnus: [...inconnus], err: g && g.getError(), items: vue.items.length }; },
+    get camVue() { return vue.cam; }, get images() { return images; }, liste: () => vue.items.map(i => [i.c, i.fixe, i.n, i.v && i.v[8].toString(16)]), get infos() { return { pages: !!pages, R, images, tex: tex.size, inconnus: [...inconnus], err: g && g.getError(), items: vue.items.length }; },
   };
 })();
