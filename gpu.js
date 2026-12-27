@@ -134,6 +134,6 @@ const Gpu = (() => {
     get ouverte() { const l = vue.fixes; let x = 1e9, y = 1e9, X = -1e9, Y = -1e9; for (let i = 0; i < l.length; i += 4) { if (l[i + 3] < 34) continue; x = Math.min(x, l[i]); y = Math.min(y, l[i + 1]); X = Math.max(X, l[i + 2]); Y = Math.max(Y, l[i + 3]); } return X - x >= 180 && Y - y >= 130 ? [x, y, X, Y] : null; },
     centrer(v) { if (v !== cote) { cote = v; sale = true; } },
     monde(a, b, c, d) { z = a; ox = b; oy = c; carte = d; }, camera(c) { voulue = c; }, set avant(f) { avant = f; }, set rendu(f) { rendu = f; },
-    get camVue() { return vue.cam; }, get images() { return images; }, liste: () => vue.items.map(i => [i.c, i.fixe, i.n, i.v && i.v[8].toString(16)]), get infos() { return { pages: !!pages, R, images, tex: tex.size, inconnus: [...inconnus], err: g && g.getError(), items: vue.items.length }; },
+    get camVue() { return vue.cam; }, get images() { return images; }, get boutons() { return vue.boutons; }, get fixes() { return vue.fixes; }, liste: () => vue.items.map(i => [i.c, i.fixe, i.n, i.v && i.v[8].toString(16)]), get infos() { return { pages: !!pages, R, images, tex: tex.size, inconnus: [...inconnus], err: g && g.getError(), items: vue.items.length }; },
   };
 })();

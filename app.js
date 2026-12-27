@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id), attendre = ms => new Promise(r => setTimeout(r, ms));
 /* ---------- les deux jeux ---------- */
 const JEUX = {
-  alice1: { nom: "Alice Greenfingers", exe: "AliceGreenfingers.exe", LJ: 1040, HJ: 480, carte: [1280, 960], jardin: 2, gpu: "alice.dll", rentre: true, tenu: lire => lire(92) === -1,
+  alice1: { nom: "Alice Greenfingers", exe: "AliceGreenfingers.exe", LJ: 1040, HJ: 480, carte: [1280, 960], jardin: 2, gpu: "alice.dll", rentre: true, dit: true, tenu: lire => lire(92) === -1,
     fichiers: ["resume.bin", "settings.bin"], temoin: "resume.bin", taille: 1017040 },
   alice2: { nom: "Alice Greenfingers 2", exe: "AliceGreenfingers2.exe", LJ: 1024, HJ: 480, carte: [1280, 960], jardin: 0, gpu: "d3d8.dll", rentre: true, carteLue: true, tenu: lire => lire(92) !== 0,
     fichiers: ["settings.bin", "resume.000", "resume.001", "resume.002", "resume.003", "resume.004", "resume.005", "resume.006"], temoin: "settings.bin" },
@@ -151,6 +151,8 @@ function rentrer() {
 /* Quand le jardin est zoomé, un point du jardin peut tomber « sous » un bouton du jeu : on éloigne alors les zones de clic des boutons. */
 let actives = true;
 function zones(a) { actives = a; if (!boite() || !J.rentre) return; const m = mem(); m.setInt32(B + 104, a ? m.getInt32(B + 64, true) : -5000, true); m.setInt32(B + 108, a ? m.getInt32(B + 72, true) : -5000, true); }
+/* On dit au jeu si le doigt est sur un bouton ou une fenêtre : ce toucher-là ne fait jamais marcher Alice. */
+const surMenu = v => { if (J.dit && boite()) mem().setInt32(B + 112, v ? 1 : 0, true); };
 async function sauverMaintenant() {
   if (!boite()) return false; const n = lireB(48); mem().setInt32(B + 44, 1, true);
   for (let i = 0; i < 40; i++) { await attendre(100); if (lireB(48) !== n) return true; } return false;
@@ -160,7 +162,7 @@ async function sauverMaintenant() {
 { let ec = 0, t0 = 0, im = 0, pire = 0, av = 0, mots = "";
   const f = t => { requestAnimationFrame(f); if (!enJeu || document.hidden) { t0 = 0; return; } if (!t0) { t0 = av = t; ec = pire = 0; im = Gpu.images; return; }
     ec++; pire = Math.max(pire, t - av); av = t; if (t - t0 > 10000) { const s = (t - t0) / 1000; mots = `jeu ${((Gpu.images - im) / s).toFixed(0)} i/s, ecran ${(ec / s).toFixed(0)} i/s, arret max ${pire.toFixed(0)} ms, ${innerWidth}x${innerHeight}@${devicePixelRatio}`; t0 = 0; } };
-  requestAnimationFrame(f); window.vitesse = () => mots; }
+  requestAnimationFrame(f); window.vitesse = () => mots + (mots && J && J.dit && boite() ? "\netat " + [116, 120, 124, 128, 132, 136, 140, 144, 148, 156].map(lireB).join(" ") : ""); }
 
 /* ---------- sauvegarde ---------- */
 const fs = () => BrowserFS.BFSRequire("fs"), DOSSIER = "/root/home/username/files/";
@@ -289,6 +291,22 @@ const paire = l => ({ x: (l[0].clientX + l[1].clientX) / 2, y: (l[0].clientY + l
 const borne = (v, m) => Math.max(0, Math.min(m, v));
 const tient = () => large && J.tenu && boite() ? J.tenu(lireB) : false;
 const surBouton = (x, y) => large && J.gpu && Gpu.surBouton(x, y);
+/* Un doigt est gros et les boutons sont petits : juste à côté, ou entre le bouton et le bord de l'écran, ça compte comme le bouton.
+   Retourne le point à toucher dans le jeu, ou null si c'est le jardin. */
+function aimant(x, y) {
+  if (!large || !J.gpu) return null; const l = Gpu.boutons, g = lireB(64) + 1; let d = 11, p = null;
+  for (let i = 0; i < l.length; i += 4) {
+    const [a, b, c, e] = [l[i], l[i + 1], l[i + 2], l[i + 3]]; if (c - a < 3 || e - b < 3) continue;
+    const dx = x < a ? (a <= g ? 0 : a - x) : x >= c ? (c > LJ - 30 ? 0 : x - c + 1) : 0, dy = y < b ? b - y : y >= e ? (e > HJ - 40 ? 0 : y - e + 1) : 0, h = Math.hypot(dx, dy);
+    if (h < d) { d = h; p = [Math.max(a + 3, Math.min(c - 4, x)), Math.max(b + 3, Math.min(e - 4, y))]; if (J.dit && c - a === 82 && e - b === 88) { if (y < b + 43) p = [a + 26, b + 27]; else if (y < b + 74) p = [a + 47, b + 55]; } if (!h && !(c - a === 82 && e - b === 88)) break; }
+  } return p;
+}
+/* « Déposer l'outil ? » : deux petits boutons à côté d'Alice. On les vise large ; toucher ailleurs ferme la question et Alice y va. */
+function question(u) {
+  if (!J.dit || !boite() || lireB(116) !== 2) return; let d = 16, p = null;
+  for (const o of [172, 180]) { const a = lireB(o), b = lireB(o + 4), h = Math.hypot(Math.max(a - u.x, 0, u.x - a - 32), Math.max(b - u.y, 0, u.y - b - 32)); if (h < d) { d = h; p = [a + 16, b + 16]; } }
+  if (p) [u.x, u.y] = p; else mem().setInt32(B + 112, 2, true);
+}
 /* Le jardin suit le doigt tout de suite à l'écran ; la caméra du jeu le rattrape à son rythme. */
 function glisser(mx, my) {                                 // en points d'écran
   mx /= base; my /= base; const a = ox, b = oy; ox += mx; oy += my; placer();
@@ -322,8 +340,8 @@ D.addEventListener("touchstart", ev => {
     if (un) { clearTimeout(un.m); if (un.mode === "souris") souris("mouseup", sx, sy); if (un.mode === "porte") { un = null; return; } un = null; }
     deux = paire(ev.touches); deux.fen = !large || dansFenetre(...versToile(deux.x, deux.y)); deux.d0 = deux.d; deux.x0 = deux.x; deux.y0 = deux.y; deux.mode = ""; if (!deux.fen) saisir(); else ranger(); return;
   }
-  const t = ev.touches[0], [x, y] = pos(t), [tx, ty] = versToile(t.clientX, t.clientY);
-  un = { X: t.clientX, Y: t.clientY, x, y, mode: "", lx: t.clientX, ly: t.clientY, v: [0, 0], t: performance.now(), bouton: surBouton(tx, ty), porte: tient() }; un.fen = !large || (!un.bouton && !un.porte && dansFenetre(tx, ty)); if (large) zones(un.fen || !decale() && !un.porte || un.bouton);
+  const t = ev.touches[0], [tx, ty] = versToile(t.clientX, t.clientY), aim = aimant(tx, ty), [x, y] = aim || pos(t);
+  un = { X: t.clientX, Y: t.clientY, x, y, mode: "", lx: t.clientX, ly: t.clientY, v: [0, 0], t: performance.now(), bouton: !!aim, porte: tient() }; un.fen = !large || (!un.bouton && !un.porte && dansFenetre(tx, ty)); if (large) zones(un.fen || !decale() && !un.porte || un.bouton); surMenu(un.fen || un.bouton); if (!un.fen && !un.bouton) question(un);
   if (un.fen) { if (f <= 1.02 || !large) souris("mousemove", x, y); un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; un.bas = performance.now(); souris("mousemove", un.x, un.y); souris("mousedown", un.x, un.y); } }, f > 1.02 ? 320 : 60); return; }      // fenêtre agrandie : appui un peu plus long pour tenir un bouton
   if (un.bouton || un.porte) souris("mousemove", x, y);
   if (!un.bouton && !un.porte) un.m = setTimeout(() => { if (un && !un.mode) { un.mode = "souris"; souris("mousemove", un.x, un.y); setTimeout(() => souris("mousedown", un ? un.x : sx, un ? un.y : sy), 34); } }, 550);   // appui long : vrai glisser de souris
@@ -354,7 +372,7 @@ D.addEventListener("touchmove", ev => {
   }
   un.lx = X; un.ly = Y;
 }, { passive: false });
-function deposer(X, Y) { zones(false); if (surBouton(...versToile(X, Y))) return; clic(...porter(X, Y), () => zones(true)); }
+function deposer(X, Y) { zones(false); surMenu(false); if (surBouton(...versToile(X, Y))) return; clic(...porter(X, Y), () => zones(true)); }
 function leve(ev) {
   ev.preventDefault();
   if (deux) { if (ev.touches.length >= 2) return; if (deux.mode === "zoom") { if (!deux.fen) fixerZoom(); deux.mode = "fini"; } if (ev.touches.length === 0) deux = null; return; }
