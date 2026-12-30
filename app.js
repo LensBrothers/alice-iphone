@@ -37,28 +37,43 @@ $("bReglages").onclick = () => demanderCle("Colle la nouvelle clé.");
 async function ouvrir() {
   if (!Sync.cle()) return demanderCle();
   etat(""); $("jeux").hidden = false; $("bReglages").hidden = false;
-  await Promise.all(Object.keys(JEUX).map(preparer));
+  await Promise.all(Object.keys(JEUX).map(id => preparer(id)));
 }
-async function preparer(id) {
+const heure = iso => { if (!iso) return ""; const d = new Date(iso), h = d.getHours() + " h " + String(d.getMinutes()).padStart(2, "0"); return Date.now() - d < 18 * 36e5 ? "depuis " + h : "depuis le " + d.toLocaleDateString("fr-CA", { day: "numeric", month: "long" }) + ", " + h; };
+const maj = t => t.charAt(0).toUpperCase() + t.slice(1);
+/* Dit où est rendue la partie. Retourne true si on peut jouer. */
+async function preparer(id, force) {
   const b = $("jouer-" + id); b.hidden = true; etat("Je cherche la dernière partie…", id); $("choix-" + id).replaceChildren();
   try {
-    const r = await Sync.preparer(id);
-    if (r.etat === "conflit") return choisir(id, r);
+    const r = await Sync.preparer(id, force), rendu = r.t >= 0 ? maj(Sync.dire(r.t)) + ". " : "";
+    if (r.etat === "conflit") { choisir(id, r); return false; }
+    if (r.etat === "ailleurs") { occupe(id, r); return false; }
     await Sync.jeu(id, t => etat(t, id));
-    if (r.etat === "horsligne") etat("Pas d'Internet. " + (r.local ? "Tu joues avec la partie du téléphone, elle partira plus tard." : "Aucune partie sur ce téléphone."), id);
-    else if (r.envoye) etat("Ta partie du téléphone est rendue en ligne.", id);
-    else etat(r.info ? "Dernière partie : " + quand(r.info.date) + ", " + ou(r.info.appareil) + "." : "Nouvelle partie.", id);
-    b.hidden = false;
+    if (r.etat === "horsligne") etat("Pas d'Internet, je ne peux pas vérifier si l'ordi a joué. " + (r.local ? "Partie du téléphone : " + (rendu || "prête. ") : "Aucune partie sur ce téléphone."), id);
+    else etat(r.info ? rendu + "Jouée " + quand(r.info.date) + ", " + ou(r.info.appareil) + "." : "Nouvelle partie.", id);
+    if (r.info && r.info.ouvert && !r.info.ouvert.ferme && !cle) Sync.annoncer(id, false).catch(() => {});      // le téléphone ne joue pas, et tout est envoyé
+    b.hidden = false; return true;
   } catch (e) {
-    if (e.status === 401 || e.status === 403) return demanderCle("GitHub refuse cette clé. Colle-la de nouveau ou refais-en une.");
-    etat(e.status === 404 ? "Ce jeu n'est pas encore en ligne." : "Ça n'a pas marché : " + e.message, id); $("choix-" + id).replaceChildren(bouton("Réessayer", () => preparer(id)));
+    if (e.status === 401 || e.status === 403) { demanderCle("GitHub refuse cette clé. Colle-la de nouveau ou refais-en une."); return false; }
+    etat(e.status === 404 ? "Ce jeu n'est pas encore en ligne." : "Ça n'a pas marché : " + e.message, id); $("choix-" + id).replaceChildren(bouton("Réessayer", () => preparer(id))); return false;
   }
 }
 function choisir(id, r) {
-  etat("Les deux ont avancé chacun de leur bord. Laquelle on garde? L'autre est mise de côté, pas effacée.", id);
+  etat("La partie a avancé à deux places. Laquelle on continue? L'autre est déjà mise de côté, pas effacée.", id);
   const go = g => async () => { $("choix-" + id).replaceChildren(); etat("Un instant…", id); try { await Sync.trancher(id, g, r.info); } catch (e) { etat("Ça n'a pas marché : " + e.message, id); } preparer(id); };
-  $("choix-" + id).replaceChildren(bouton("Celle du téléphone, " + quand(r.dateLocale), go("tel")), bouton("Celle jouée " + ou(r.info.appareil) + ", " + quand(r.info.date), go("ligne")));
+  const de = t => t >= 0 ? " : " + Sync.dire(t) : "";
+  $("choix-" + id).replaceChildren(...[[r.t, bouton("Celle du téléphone" + de(r.t) + " (" + quand(r.dateLocale) + ")", go("tel"))], [r.tl, bouton("Celle jouée " + ou(r.info.appareil) + de(r.tl) + " (" + quand(r.info.date) + ")", go("ligne"))]].sort((a, b) => b[0] - a[0]).map(x => x[1]));
 }
+/* L'ordi joue, ou n'a pas fini d'envoyer sa partie : on attend, et on regarde de nouveau tout seul. */
+const attentes = {};
+function occupe(id, r) {
+  etat("Alice est ouverte sur l'ordi " + heure(r.depuis) + ". Ferme-la là-bas et attends le message « Ta partie est en ligne ». Ici, ça va se mettre à jour tout seul.", id);
+  $("choix-" + id).replaceChildren(bouton("Revérifier", () => preparer(id)), bouton("Jouer quand même", () => jouer(id, true), "lien"));
+  clearTimeout(attentes[id]); attentes[id] = setTimeout(() => { if (!cle && !document.hidden && !$("jeux").hidden && $("choix-" + id).children.length) preparer(id); }, 12000);
+}
+/* de retour sur l'accueil après une absence : la partie affichée n'est peut-être plus la bonne */
+let vuA = Date.now();
+document.addEventListener("visibilitychange", () => { if (document.hidden) { vuA = Date.now(); return; } if (!cle && !$("jeux").hidden && Date.now() - vuA > 3000) ouvrir(); });
 
 /* ---------- préparation ---------- */
 async function retoucher(b, r) {
@@ -96,11 +111,13 @@ for (const n of ["AudioContext", "webkitAudioContext"]) if (window[n]) { const C
 const reveil = () => !gele && sons.forEach(s => s.state !== "running" && s.state !== "closed" && s.resume().catch(() => {}));
 for (const n of ["touchend", "pointerup", "click"]) addEventListener(n, reveil, true);
 
-async function jouer(id) {
-  cle = id; J = JEUX[id]; LJ = J.LJ; HJ = J.HJ; $("jeux").hidden = true; $("bReglages").hidden = true; $("barre").hidden = false; etat("Le jeu se prépare…");
+async function jouer(id, force) {
+  if (cle) return; cle = id; { const C = window.AudioContext || window.webkitAudioContext; if (C) new C().resume(); }
+  if (!(await preparer(id, force))) { cle = ""; return; }                 // on regarde toujours juste avant de partir
+  Sync.annoncer(id, true).catch(() => {});
+  J = JEUX[id]; LJ = J.LJ; HJ = J.HJ; $("jeux").hidden = true; $("bReglages").hidden = true; $("barre").hidden = false; etat("Le jeu se prépare…");
   let v = 0; const minuterie = setInterval(() => { v += (95 - v) * .03; $("barre").value = v; }, 250);
   try {
-    const C = window.AudioContext || window.webkitAudioContext; if (C) new C().resume();
     zip = await Sync.jeu(id, etat);
     await script("moteur/jszip.min.js"); servirJeu(await fabriquerZip()); zip = null; await script("moteur/browserfs.min.js");
     for (const [i, tag, type] of [["status", "div"], ["progress", "progress"], ["spinner", "div"], ["dropzone", "div"], ["output", "pre"], ["startbtn", "button"], ["uploadbtn", "button"], ["downloadbtn", "button"], ["loading", "div"], ["showConsole", "input", "checkbox"], ["sound-checkbox", "input", "checkbox"], ["soundToggle", "input", "checkbox"], ["message", "div"], ["tree", "div"], ["items", "div"], ["loadStatus", "div"], ["inline", "div"], ["run-inline", "button"], ["inline-runbtn", "button"]])
@@ -188,7 +205,7 @@ async function surveiller() {
 }
 function envoyer() {
   if (envoi) return envoi; if (!aEnvoyer) return Promise.resolve("pareil"); aEnvoyer = false; dernierEnvoi = Date.now();
-  return envoi = Sync.pousser(cle).then(r => { if (r === "attente") aEnvoyer = true; if (r === "envoye" && enJeu) temoin("Envoyé à l'ordi"); return r; }).finally(() => { envoi = null; });
+  return envoi = Sync.pousser(cle).then(r => { if (r === "attente") aEnvoyer = true; if (r === "envoye" && enJeu) temoin("Envoyé à l'ordi"); if (r === "ailleurs" && enJeu) ceder(); return r; }).finally(() => { envoi = null; });
 }
 /* quand elle change d'app ou verrouille : on tente un dernier envoi */
 /* App en arrière-plan : on enregistre, puis tout s'arrête (le temps du jeu aussi) jusqu'au retour. */
@@ -198,17 +215,40 @@ function geler(v) {
   perdu += performance.now() - geleA; gele = false; const l = attend; attend = []; l.forEach(f => window.relance(f)); reveil();
 }
 async function fermeture() {
-  if (!enJeu) return; if (!document.hidden) return geler(false); envoyer(); const t = setTimeout(() => document.hidden && geler(true), 4000);
-  try { if (await sauverMaintenant()) { const p = lirePartie(); if (p) { await Sync.enregistrer(cle, p); aEnvoyer = true; if (document.hidden) geler(true); if (envoi) await envoi; await envoyer(); } } } catch (e) {}
-  if (document.hidden) geler(true); clearTimeout(t); if (!document.hidden) geler(false);
+  if (!enJeu) return; if (!document.hidden) return retour(); const t = setTimeout(() => document.hidden && geler(true), 4000);
+  try {
+    const s = sauverMaintenant().then(async v => { if (v && enJeu) { const p = lirePartie(); if (p) { await Sync.enregistrer(cle, p); aEnvoyer = true; } } if (document.hidden) geler(true); }).catch(() => {});
+    await Promise.race([s, attendre(1500)]); if (envoi) await envoi; await envoyer(); await s; const r = aEnvoyer ? await envoyer() : "pareil";
+    if (document.hidden && enJeu && r !== "attente" && !aEnvoyer) await Sync.annoncer(cle, false);                        // tout est en ligne : l'ordi peut prendre la suite
+  } catch (e) {}
+  if (document.hidden) geler(true); clearTimeout(t); if (!document.hidden) retour();
+}
+/* Retour dans l'app : le jeu reste figé le temps de vérifier que l'ordi n'a pas joué entre-temps. */
+let verif = null;
+function retour() {
+  if (verif || !enJeu) return verif; const b = setTimeout(() => bulle("Je vérifie la dernière partie…"), 700);
+  return verif = Promise.race([Sync.toujours(cle).catch(() => "attente"), attendre(6000).then(() => "attente")]).then(r => {
+    if (!enJeu || document.hidden) return; if (r === "non") return ceder(); geler(false); if (r === "oui") Sync.annoncer(cle, true).catch(() => {});
+  }).finally(() => { clearTimeout(b); bulle(""); verif = null; });
+}
+/* L'ordi a joué, ou vient d'ouvrir Alice : on s'arrête ici au lieu de mélanger deux parties. */
+async function ceder() {
+  if (!enJeu) return; enJeu = false; fini = true; for (const i of ["bMenu", "bClavier", "menu", "bulle", "aide"]) $(i).hidden = true;
+  $("finTitre").textContent = "Alice a été ouverte sur l'ordi"; $("finTexte").textContent = "Un instant, je mets ta partie d'ici en sûreté…"; $("bRejouer").hidden = true; $("fin").hidden = false;
+  let ok = true; try { if (!gele && await sauverMaintenant()) { const p = lirePartie(); if (p) await Sync.enregistrer(cle, p); } geler(true); ok = await Sync.pousser(cle) !== "attente"; } catch (e) { ok = false; }
+  $("finTexte").textContent = "Le jeu s'arrête ici pour ne pas mélanger deux parties. " + (ok ? "Rien n'est perdu. Touche Continuer pour voir où la partie est rendue." : "Ta partie d'ici est gardée sur le téléphone.");
+  $("bRejouer").textContent = "Continuer"; $("bRejouer").hidden = false;
 }
 document.addEventListener("visibilitychange", fermeture);
-for (const e of ["pageshow", "focus", "touchstart"]) window.addEventListener(e, () => { if (gele && !document.hidden) geler(false); }, { capture: true, passive: true });   // jamais figé si iOS oublie de prévenir du retour
+for (const e of ["pageshow", "focus", "touchstart"]) window.addEventListener(e, () => { if (gele && enJeu && !document.hidden) retour(); }, { capture: true, passive: true });   // jamais figé si iOS oublie de prévenir du retour
 async function terminee() {
   enJeu = false; fini = true; for (const i of ["bMenu", "bClavier", "menu", "bulle"]) $(i).hidden = true; $("fin").hidden = false; $("finTexte").textContent = "Je l'envoie à l'ordi…";
-  if (envoi) await envoi; const r = await envoyer();
+  if (envoi) await envoi; let r = await envoyer(); if (r === "pareil") r = await Sync.pousser(cle);
+  const t = Sync.dire((await Sync.preparerHorloge(cle)));
+  if (r === "envoye" || r === "pareil") await Sync.annoncer(cle, false).catch(() => {});
   $("finTitre").textContent = r === "attente" ? "Partie enregistrée sur le téléphone" : "Partie enregistrée";
-  $("finTexte").textContent = { envoye: "Elle est en ligne. L'ordi va la prendre à la prochaine ouverture.", pareil: "Tout est déjà en ligne.", attente: "Pas d'Internet pour l'instant. Ouvre Alice plus tard et elle partira toute seule.", conflit: "L'ordi a avancé pendant ce temps-là. À la prochaine ouverture, je te demande laquelle garder." }[r];
+  const rendu = t ? maj(t) + ". " : "";
+  $("finTexte").textContent = rendu + { envoye: "Elle est en ligne. L'ordi va la prendre à la prochaine ouverture.", pareil: "Tout est déjà en ligne.", attente: "Pas d'Internet pour l'instant, alors elle n'est PAS encore en ligne. Rouvre Alice ici quand Internet revient, avant de jouer sur l'ordi.", ailleurs: "L'ordi a aussi joué pendant ce temps-là. Ta partie d'ici est rangée en ligne, rien n'est perdu." }[r];
 }
 $("bRejouer").onclick = () => location.reload();
 $("bTerminer").onclick = async () => {
